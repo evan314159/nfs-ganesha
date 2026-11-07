@@ -398,6 +398,11 @@ struct compound_data {
 				   (if applicable) */
 	uint32_t resp_size; /*< Running total response size. */
 	uint32_t op_resp_size; /*< Current op's response size. */
+#ifdef USE_MACOS_QUIRKS
+	/** Time this compound has waited for macOS_quirk_retry_delay.
+	    @todo Remove once macOS is fixed. */
+	uint32_t macos_delay_waited_ms;
+#endif
 };
 
 #define VARIABLE_RESP_SIZE (0)
