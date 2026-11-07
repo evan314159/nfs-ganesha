@@ -45,6 +45,9 @@
 #include "nfs_creds.h"
 #include "pnfs_utils.h"
 #include <time.h>
+#ifdef USE_MACOS_QUIRKS
+#include <unistd.h>
+#endif
 #include "nfs_qos.h"
 
 #include "gsh_lttng/gsh_lttng.h"
@@ -742,6 +745,99 @@ out:
 	return result;
 }
 
+#ifdef USE_MACOS_QUIRKS
+/** The longest a compound waits in all for macOS_quirk_retry_delay */
+#define MACOS_RETRY_DELAY_MAX_MS 2000
+
+/**
+ * @brief Whether to re-run an op that returned NFS4ERR_DELAY
+ *
+ * macOS mishandles NFS4ERR_DELAY on NFSv4.1. nfs_request_finish() frees the
+ * reply and asks for a restart, but nfs_request2() then parses the missing
+ * reply's SEQUENCE and fails with EBADRPC, which the application sees. So
+ * with macOS_quirk_retry_delay we wait for the conflict (usually a
+ * delegation recall or a CB_GETATTR, which finish within milliseconds) and
+ * re-run the op, sending NFS4ERR_DELAY only if it is still there after the
+ * compound has waited MACOS_RETRY_DELAY_MAX_MS in all.
+ *
+ * RFC 8881 15.1.1.3 has the client retry an op that got NFS4ERR_DELAY.
+ * Re-running it in the server is the same retry, made before the reply is
+ * sent, so it is safe for exactly the ops a client may retry, which are those
+ * that change nothing before returning NFS4ERR_DELAY. That is so for the ops
+ * here, whose NFS4ERR_DELAY comes from the delegation conflict checks
+ * (state_deleg_conflict() and the like), made before any change. An FSAL
+ * that returns ERR_FSAL_DELAY after changing something would break a
+ * client's retry just the same. READ, WRITE and LOCK are left out, because
+ * macOS doesn't get NFS4ERR_DELAY for them from delegation conflicts.
+ * NFSv4.0 has no SEQUENCE, so its NFS4ERR_DELAY is unaffected.
+ *
+ * @todo Remove once macOS is fixed.
+ *
+ * @param[in]     data     Compound request's data
+ * @param[in,out] thisres  The op's result, reset if it is to be re-run
+ *
+ * @return true if the op is to be run again.
+ */
+static bool retry_delay_quirk(compound_data_t *data, nfs_resop4 *thisres)
+{
+	uint32_t waited_ms = data->macos_delay_waited_ms;
+	uint32_t sleep_ms;
+
+	if (data->minorversion == 0 ||
+	    thisres->nfs_resop4_u.opaccess.status != NFS4ERR_DELAY)
+		return false;
+
+	switch (data->opcode) {
+	case NFS4_OP_GETATTR:
+	case NFS4_OP_OPEN:
+	case NFS4_OP_SETATTR:
+	case NFS4_OP_REMOVE:
+	case NFS4_OP_RENAME:
+	case NFS4_OP_LINK:
+		break;
+	default:
+		return false;
+	}
+
+	if (!macos_quirk_applies(nfs_param.nfsv4_param.macos_quirk_retry_delay))
+		return false;
+
+	if (waited_ms >= MACOS_RETRY_DELAY_MAX_MS) {
+		LogInfo(COMPONENT_NFS_V4,
+			"%s still got NFS4ERR_DELAY after waiting %" PRIu32
+			" ms; returning it",
+			data->opname, waited_ms);
+		return false;
+	}
+
+	/* Sleep 5, 5, 10, 20, 40, 80, then 100 ms at a time. */
+	sleep_ms = waited_ms < 5 ? 5 : waited_ms;
+	if (sleep_ms > 100)
+		sleep_ms = 100;
+	if (sleep_ms > MACOS_RETRY_DELAY_MAX_MS - waited_ms)
+		sleep_ms = MACOS_RETRY_DELAY_MAX_MS - waited_ms;
+
+	LogDebug(COMPONENT_NFS_V4,
+		 "%s in position %d got NFS4ERR_DELAY, retrying in %" PRIu32
+		 " ms (waited %" PRIu32 " ms)",
+		 data->opname, data->oppos, sleep_ms, waited_ms);
+
+	optabv4[data->opcode].free_res(thisres);
+	memset(thisres, 0, sizeof(*thisres));
+	thisres->resop = data->opcode;
+	data->op_resp_size = optabv4[data->opcode].resp_size;
+
+	usleep(sleep_ms * 1000);
+	data->macos_delay_waited_ms = waited_ms + sleep_ms;
+	return true;
+}
+#else
+static inline bool retry_delay_quirk(compound_data_t *data, nfs_resop4 *thisres)
+{
+	return false;
+}
+#endif
+
 enum nfs_req_result process_one_op(compound_data_t *data, nfsstat4 *status)
 {
 	const char *bad_op_state_reason = "";
@@ -909,7 +1005,13 @@ bad_op_state:
 			    "v4 op start. op pos: {}, op: {}", data->oppos,
 			    data->opcode);
 
-	result = (optabv4[data->opcode].funct)(thisarg, data, thisres);
+	/* retry_delay_quirk() is false unless macOS_quirk_retry_delay re-runs
+	 * an op that got NFS4ERR_DELAY.
+	 */
+	do {
+		result = (optabv4[data->opcode].funct)(thisarg, data, thisres);
+	} while (result != NFS_REQ_ASYNC_WAIT &&
+		 retry_delay_quirk(data, thisres));
 
 	if (result != NFS_REQ_ASYNC_WAIT) {
 		/* Complete the operation, otherwise return without doing

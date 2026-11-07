@@ -725,6 +725,17 @@ macOS_quirk_free_anonymous_stateid(bool, default false)
     of the anonymous stateid succeeds, since it frees nothing. Follows
     macOS_quirks_only_for_macOS_clients.
 
+macOS_quirk_retry_delay(bool, default false)
+    Works around a macOS bug. On NFSv4.1, macOS turns an NFS4ERR_DELAY
+    reply into EBADRPC for the application instead of retrying, so a stat
+    or open of a file another client holds a delegation on fails. When set,
+    a GETATTR, OPEN, SETATTR, REMOVE, RENAME or LINK that gets
+    NFS4ERR_DELAY (for example while a delegation is being recalled) is
+    re-run after a short wait, for up to 2 seconds in all per request,
+    before NFS4ERR_DELAY is sent. This holds a worker thread, and the
+    client's session slot, while it waits. Follows
+    macOS_quirks_only_for_macOS_clients.
+
 Delegations(bool, default false)
     Whether to allow delegations.
 

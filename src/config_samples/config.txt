@@ -350,6 +350,9 @@ NFSV4 {}
 	macOS_quirk_free_anonymous_stateid(bool, default false)
 		* macOS client workaround; see ganesha-core-config(8).
 
+	macOS_quirk_retry_delay(bool, default false)
+		* macOS client workaround; see ganesha-core-config(8).
+
 	Delegations(bool, default false)
 
 	Allow_Write_Lock_On_Read_Open(bool, default false)

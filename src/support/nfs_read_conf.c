@@ -539,9 +539,9 @@ static struct config_item core_params[] = {
 	CONF_ITEM_UI32("RPC_GSS_Max_GC", 1, 1024 * 1024, 200, nfs_core_param,
 		       rpc.gss.max_gc),
 	CONF_ITEM_BOOL("Tcp_Zerocopy_Enabled", NFS_TCP_ZEROCOPY_ENABLED,
-			nfs_core_param, rpc.tcp_zerocopy_enabled),
+		       nfs_core_param, rpc.tcp_zerocopy_enabled),
 	CONF_ITEM_UI32("Tcp_Zerocopy_Min_Bytes", 4096, 1048576 * 9,
-			NFS_TCP_ZEROCOPY_MIN_BYTES, nfs_core_param,
+		       NFS_TCP_ZEROCOPY_MIN_BYTES, nfs_core_param,
 		       rpc.tcp_zerocopy_min_bytes),
 	CONF_ITEM_I64("Blocked_Lock_Poller_Interval", 0, 180, 10,
 		      nfs_core_param, blocked_lock_poller_interval),
@@ -1013,6 +1013,9 @@ static struct config_item version4_params[] = {
 	CONF_ITEM_BOOL("macOS_quirk_free_anonymous_stateid", false,
 		       nfs_version4_parameter,
 		       macos_quirk_free_anonymous_stateid),
+	/* @todo Remove once macOS is fixed. */
+	CONF_ITEM_BOOL("macOS_quirk_retry_delay", false, nfs_version4_parameter,
+		       macos_quirk_retry_delay),
 #endif
 	CONF_ITEM_BOOL("Delegations", false, nfs_version4_parameter,
 		       allow_delegations),
