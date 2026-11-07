@@ -616,8 +616,8 @@ macOS_quirk_return_stale_delegation(bool, default false)
     NFSv4.1 DELEGRETURN of a stateid that fails its check and belongs to a
     client ID other than the session's (including one from an earlier
     server instance) is answered with NFS4_OK; the delegation no longer
-    exists, so there is nothing to return. Follows
-    macOS_quirks_only_for_macOS_clients.
+    exists, so there is nothing to return. RFC 8881 and Linux knfsd answer
+    NFS4ERR_BAD_STATEID. Follows macOS_quirks_only_for_macOS_clients.
 
 macOS_quirk_late_reclaim(bool, default false)
     Works around a macOS bug: after a server restart, macOS sends

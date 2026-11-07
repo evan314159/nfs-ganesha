@@ -62,6 +62,8 @@
  * recovery, in the recovery thread itself, and the mount hangs. The
  * delegation went away with that client ID (or with the earlier server
  * instance), so with macOS_quirk_return_stale_delegation we answer NFS4_OK.
+ * Linux knfsd also answers NFS4ERR_BAD_STATEID here (it answers NFS4_OK only
+ * for a delegation it revoked and still tracks), so this departs from both.
  *
  * @todo Remove once macOS is fixed.
  *
