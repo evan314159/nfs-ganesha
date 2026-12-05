@@ -961,11 +961,14 @@ fsal_status_t mdcache_refresh_attrs(mdcache_entry_t *entry, bool need_acl,
 		attrs.request_mask &= ~ATTR4_SEC_LABEL;
 	}
 
-	if (!force && file_deleg && entry->attrs.expire_time_attr) {
+	if (!force && file_deleg && entry->attrs.expire_time_attr &&
+	    test_mde_flags(entry, MDCACHE_TRUST_ATTRS)) {
 		/* If the file is delegated, then we can trust
 		 * the attributes already fetched (i.e, which
 		 * are in entry->attrs.valid_mask). Hence mask
-		 * them out.
+		 * those attributes out of the request. Once the
+		 * cached attributes are marked stale, for example
+		 * after a WRITE, fetch all the attributes again.
 		 */
 		attrs.request_mask =
 			(attrs.request_mask & ~entry->attrs.valid_mask);
