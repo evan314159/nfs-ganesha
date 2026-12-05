@@ -102,18 +102,29 @@ static inline void free_cb_resop(nfs_cb_resop4 *ptr)
 	gsh_free(ptr, MEM_COMP_PROTOCOL);
 }
 
+rpc_call_channel_t *nfs_rpc_get_chan(nfs_client_id_t *pclientid,
+				     uint32_t flags);
+
+/* cb_chan_down only exists for NFSv4.0 clients. An NFSv4.1+ client's
+ * callback path is up while one of the client's sessions has a working
+ * backchannel (RFC 8881 Section 10.2). Takes cid_mutex for NFSv4.1+ clients.
+ */
 static inline bool get_cb_chan_down(struct nfs_client_id_t *clid)
 {
+	if (clid->cid_minorversion != 0)
+		return nfs_rpc_get_chan(clid, NFS_RPC_FLAG_NONE) == NULL;
+
 	return clid->cid_cb.v40.cb_chan_down;
 }
 
 static inline void set_cb_chan_down(struct nfs_client_id_t *clid, bool down)
 {
+	/* NFSv4.1+ backchannel state is kept per session (session_bc_up) */
+	if (clid->cid_minorversion != 0)
+		return;
+
 	clid->cid_cb.v40.cb_chan_down = down;
 }
-
-rpc_call_channel_t *nfs_rpc_get_chan(nfs_client_id_t *pclientid,
-				     uint32_t flags);
 
 void nfs_rpc_cb_pkginit(void);
 void nfs_rpc_cb_pkgshutdown(void);
