@@ -1814,7 +1814,6 @@ enum cbgetattr_state handle_getattr_response(struct cbgetattr_context *cbg_ctx,
 		0,
 	};
 	struct req_op_context op_context;
-	struct timespec timeo = { .tv_sec = time(NULL) + 5, .tv_nsec = 0 };
 
 	if (clid->cid_minorversion == 0)
 		cbr = &call->cbt.v_u.v4.res.resarray.resarray_val[0];
@@ -1907,8 +1906,8 @@ enum cbgetattr_state handle_getattr_response(struct cbgetattr_context *cbg_ctx,
 
 	up_attr.filesize = obj->state_hdl->file.cbgetattr.filesize;
 	up_attr.change = obj->state_hdl->file.cbgetattr.change;
-	up_attr.mtime = timeo;
-	up_attr.ctime = timeo;
+	now(&up_attr.mtime);
+	up_attr.ctime = up_attr.mtime;
 
 	fsal_status = event_func->update(event_func, &key, &up_attr, upflags);
 
