@@ -3904,37 +3904,40 @@ nfsstat4 file_To_Fattr(compound_data_t *data, attrmask_t request_mask,
 			? data->current_obj->state_hdl->file.cbgetattr.state
 			: -1);
 
+	/* Fetch the current attributes from the FSAL. RFC 8881 section
+	 * 18.7.3 requires a value for every supported attribute the client
+	 * asked for, even when CB_GETATTR supplies some of the attributes.
+	 */
+	status = data->current_obj->obj_ops->getattrs(data->current_obj, attr);
+	if (FSAL_IS_ERROR(status))
+		return nfs4_Errno_status(status);
+
 	if (data->current_obj->type == REGULAR_FILE &&
 	    data->current_obj->state_hdl != NULL &&
 	    data->current_obj->state_hdl->file.cbgetattr.state ==
-		    CB_GETATTR_RSP_OK) {
+		    CB_GETATTR_RSP_OK &&
+	    data->current_obj->state_hdl->file.cbgetattr.modified) {
+		/* RFC 8881 section 10.4.3: the delegation holder has modified
+		 * the file. Return the constructed change attribute, the size
+		 * from the CB_GETATTR reply, and the current time for
+		 * time_modify and time_metadata.
+		 */
 		LogDebug(COMPONENT_NFS_V4,
-			 "Using callback attributes instead of FSAL getattrs");
+			 "Overriding attributes with callback attributes");
 
-		/* Use callback attributes instead of calling FSAL getattrs */
-		attr->valid_mask = ATTR_CHANGE | ATTR_SIZE | ATTR_MTIME |
-				   ATTR_CTIME;
+		attr->valid_mask |= ATTR_CHANGE | ATTR_SIZE | ATTR_MTIME |
+				    ATTR_CTIME;
 		attr->change =
 			data->current_obj->state_hdl->file.cbgetattr.change;
 		attr->filesize =
 			data->current_obj->state_hdl->file.cbgetattr.filesize;
-		attr->mtime.tv_sec = time(NULL);
-		attr->mtime.tv_nsec = 0;
-		attr->ctime.tv_sec = time(NULL);
-		attr->ctime.tv_nsec = 0;
+		now(&attr->mtime);
+		attr->ctime = attr->mtime;
 
 		LogDebug(COMPONENT_NFS_V4,
 			 "Using callback attributes - change=%llu, size=%llu",
 			 (unsigned long long)attr->change,
 			 (unsigned long long)attr->filesize);
-	} else {
-		/* Normal FSAL getattrs call */
-		LogDebug(COMPONENT_NFS_V4,
-			 "Using FSAL getattrs (not using callback attributes)");
-		status = data->current_obj->obj_ops->getattrs(data->current_obj,
-							      attr);
-		if (FSAL_IS_ERROR(status))
-			return nfs4_Errno_status(status);
 	}
 
 	if (attribute_is_set(Bitmap, FATTR4_MOUNTED_ON_FILEID))
