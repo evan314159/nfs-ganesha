@@ -1032,12 +1032,13 @@ out:
 	 */
 	fsal_release_attrs(&attrs);
 
-	/* Always save copy of latest change and filesize
-	 * to compare with values returned in cbgetattr response
+	/* Keep the server's current size to compare with the size in a
+	 * CB_GETATTR reply (RFC 8881 section 10.4.3). The change attribute
+	 * to compare with is the one saved when the delegation was granted,
+	 * so do not replace the saved change attribute here.
 	 */
 	if (file_deleg) {
 		cbgetattr = &entry->obj_handle.state_hdl->file.cbgetattr;
-		cbgetattr->change = entry->attrs.change;
 		cbgetattr->filesize = entry->attrs.filesize;
 	}
 
