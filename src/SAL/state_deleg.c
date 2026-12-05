@@ -124,6 +124,44 @@ state_status_t do_lease_op(struct fsal_obj_handle *obj, state_t *state,
 }
 
 /**
+ * @brief Save the change attribute and size of a write-delegated file
+ *
+ * RFC 8881 section 10.4.3: when the server grants a write delegation,
+ * the server saves the file's change attribute. A CB_GETATTR reply that
+ * returns the same value means the file is not modified.
+ *
+ * The attributes are saved here because MDCACHE may not refresh the
+ * attributes before the CB_GETATTR, for example for a file just created whose
+ * attributes are still cached.
+ *
+ * @note Called with st_lock held. Getting attributes while holding
+ *       st_lock is safe, since OPEN already does so through
+ *       fsal_open2().
+ *
+ * @param[in] obj  File that was delegated
+ */
+static void save_cbgetattr_baseline(struct fsal_obj_handle *obj)
+{
+	cbgetattr_t *cbgetattr = &obj->state_hdl->file.cbgetattr;
+	struct fsal_attrlist attrs;
+	fsal_status_t status;
+
+	fsal_prepare_attrs(&attrs, ATTR_CHANGE | ATTR_SIZE);
+
+	status = obj->obj_ops->getattrs(obj, &attrs);
+	if (FSAL_IS_ERROR(status)) {
+		LogDebug(COMPONENT_STATE,
+			 "Could not get attributes for CB_GETATTR, error=%s",
+			 fsal_err_txt(status));
+	} else {
+		cbgetattr->change = attrs.change;
+		cbgetattr->filesize = attrs.filesize;
+	}
+
+	fsal_release_attrs(&attrs);
+}
+
+/**
  * @brief Attempt to acquire a lease lock (delegation)
  *
  * @note The st_lock MUST be held
@@ -151,6 +189,8 @@ state_status_t acquire_lease_lock(struct state_hdl *ostate,
 	if (status == STATE_SUCCESS) {
 		update_delegation_stats(ostate, owner);
 		reset_cbgetattr_stats(ostate->file.obj);
+		if (deleg == FSAL_DELEG_WR)
+			save_cbgetattr_baseline(ostate->file.obj);
 	} else {
 		LogDebug(COMPONENT_STATE, "Could not set lease, error=%s",
 			 state_err_str(status));
