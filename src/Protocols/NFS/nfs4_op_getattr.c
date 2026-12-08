@@ -76,6 +76,7 @@ enum nfs_req_result nfs4_op_getattr(struct nfs_argop4 *op,
 		&res_GETATTR4->GETATTR4res_u.resok4.obj_attributes;
 	nfs_client_id_t *deleg_client = NULL;
 	struct fsal_obj_handle *obj = data->current_obj;
+	bool used_cbgetattr = false;
 
 	LogDebug(COMPONENT_NFS_V4,
 		 "Entering NFS v4 GETATTR handler -------------------");
@@ -160,6 +161,7 @@ enum nfs_req_result nfs4_op_getattr(struct nfs_argop4 *op,
 				LogDebug(
 					COMPONENT_NFS_V4,
 					"CB_GETATTR completed, returning attributes from callback");
+				used_cbgetattr = true;
 			}
 		}
 
@@ -169,6 +171,17 @@ enum nfs_req_result nfs4_op_getattr(struct nfs_argop4 *op,
 
 	res_GETATTR4->status = file_To_Fattr(data, mask, &attrs, obj_attributes,
 					     &arg_GETATTR4->attr_request);
+
+	if (used_cbgetattr) {
+		/* Ask the delegation holder again on the next conflicting
+		 * GETATTR (RFC 8881 section 10.4.3). cbgetattr.modified is
+		 * kept, so the change attribute keeps increasing.
+		 */
+		STATELOCK_lock(obj);
+		if (obj->state_hdl->file.cbgetattr.state == CB_GETATTR_RSP_OK)
+			obj->state_hdl->file.cbgetattr.state = CB_GETATTR_NONE;
+		STATELOCK_unlock(obj);
+	}
 
 	current_obj_is_referral = obj->obj_ops->is_referral(obj, &attrs, false);
 
