@@ -368,7 +368,7 @@ enum nfs_req_result nfs4_op_write(struct nfs_argop4 *op, compound_data_t *data,
 	 * Do basic checks on a filehandle
 	 * Only files can be written
 	 */
-	res_WRITE4->status = nfs4_sanity_check_FH(data, REGULAR_FILE, true);
+	res_WRITE4->status = nfs4_sanity_check_file_FH(data, true);
 	if (res_WRITE4->status != NFS4_OK)
 		return NFS_REQ_ERROR;
 
