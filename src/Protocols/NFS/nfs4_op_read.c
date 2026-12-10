@@ -734,7 +734,7 @@ static enum nfs_req_result nfs4_read(struct nfs_argop4 *op,
 	res_READ4->status = NFS4_OK;
 
 	/* Do basic checks on a filehandle Only files can be read */
-	res_READ4->status = nfs4_sanity_check_FH(data, REGULAR_FILE, true);
+	res_READ4->status = nfs4_sanity_check_file_FH(data, true);
 	if (res_READ4->status != NFS4_OK)
 		return NFS_REQ_ERROR;
 
