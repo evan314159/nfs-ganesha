@@ -1338,7 +1338,15 @@ int nfs4_Compound(nfs_arg_t *arg, struct svc_req *req, nfs_res_t *res)
 			 "A COMPOUND with too many operations (%d) was received",
 			 argarray_len);
 
-		res_compound4->status = NFS4ERR_RESOURCE;
+		/* NFSv4.1 has no NFS4ERR_RESOURCE. A COMPOUND with more
+		 * operations than ca_maxoperations gets
+		 * NFS4ERR_TOO_MANY_OPS (RFC 8881 section 18.36.3), and
+		 * CREATE_SESSION keeps ca_maxoperations at or below
+		 * NFS4_MAX_OPERATIONS.
+		 */
+		res_compound4->status = compound4_minor == 0
+						? NFS4ERR_RESOURCE
+						: NFS4ERR_TOO_MANY_OPS;
 		res_compound4->resarray.resarray_len = 0;
 		goto out;
 	}
