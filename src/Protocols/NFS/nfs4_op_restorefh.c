@@ -87,10 +87,14 @@ enum nfs_req_result nfs4_op_restorefh(struct nfs_argop4 *op,
 
 	/* If there is no savedFH, then return an error */
 	if (nfs4_Is_Fh_Empty(&(data->savedFH)) == NFS4ERR_NOFILEHANDLE) {
-		/* There is no current FH, return NFS4ERR_RESTOREFH
-		 * (cg RFC3530, page 202)
+		/* There is no saved FH. NFSv4.0 returns NFS4ERR_RESTOREFH
+		 * (RFC 7530 section 16.29.4). NFSv4.1 replaces it with
+		 * NFS4ERR_NOFILEHANDLE (RFC 8881 sections 18.27.3 and
+		 * 15.1.16.4).
 		 */
-		res_RESTOREFH->status = NFS4ERR_RESTOREFH;
+		res_RESTOREFH->status = data->minorversion == 0
+						? NFS4ERR_RESTOREFH
+						: NFS4ERR_NOFILEHANDLE;
 		return NFS_REQ_ERROR;
 	}
 
