@@ -83,6 +83,14 @@ enum nfs_req_result nfs4_op_readlink(struct nfs_argop4 *op,
 	res_READLINK4->status =
 		nfs4_sanity_check_FH(data, SYMBOLIC_LINK, false);
 
+	/* RFC 8881 section 18.24.4: "The server should return the error
+	 * NFS4ERR_WRONG_TYPE" for an object that is not a symbolic link.
+	 * NFSv4.0 returns NFS4ERR_INVAL.
+	 */
+	if (res_READLINK4->status == NFS4ERR_INVAL && data->minorversion > 0 &&
+	    data->current_filetype != SYMBOLIC_LINK)
+		res_READLINK4->status = NFS4ERR_WRONG_TYPE;
+
 	if (res_READLINK4->status != NFS4_OK)
 		return NFS_REQ_ERROR;
 
