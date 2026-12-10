@@ -478,6 +478,35 @@ nfsstat4 nfs4_sanity_check_FH(compound_data_t *data,
 } /* nfs4_sanity_check_FH */
 
 /**
+ * @brief Check the current filehandle of an operation on a regular file
+ *
+ * NFSv4.1 names the error for each type of object that is not a regular
+ * file. For LOCK, LOCKT, LOCKU and READ, RFC 8881 sections 18.10.3,
+ * 18.11.3, 18.12.3 and 18.22.3 say:
+ * "In the case that the current filehandle represents an object of
+ * type NF4DIR, NFS4ERR_ISDIR is returned.  If the current filehandle
+ * designates a symbolic link, NFS4ERR_SYMLINK is returned.  In all
+ * other cases, NFS4ERR_WRONG_TYPE is returned."
+ * NFSv4.0 keeps NFS4ERR_INVAL for the types other than a directory.
+ *
+ * @param data       [IN] Compound_data_t for the operation to check
+ * @param ds_allowed [IN] true if DS handles are allowed.
+ *
+ * @return NFSv4 status codes
+ */
+nfsstat4 nfs4_sanity_check_file_FH(compound_data_t *data, bool ds_allowed)
+{
+	nfsstat4 status = nfs4_sanity_check_FH(data, REGULAR_FILE, ds_allowed);
+
+	if (status != NFS4ERR_INVAL || data->minorversion == 0 ||
+	    data->current_filetype == REGULAR_FILE)
+		return status;
+
+	return data->current_filetype == SYMBOLIC_LINK ? NFS4ERR_SYMLINK
+						       : NFS4ERR_WRONG_TYPE;
+} /* nfs4_sanity_check_file_FH */
+
+/**
  * @brief Do basic checks on the SavedFH
  *
  * This function performs basic checks to make sure the supplied

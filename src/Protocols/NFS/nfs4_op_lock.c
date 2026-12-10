@@ -300,7 +300,7 @@ enum nfs_req_result nfs4_op_lock(struct nfs_argop4 *op, compound_data_t *data,
 		refer.slotid = data->slotid;
 	}
 
-	res_LOCK4->status = nfs4_sanity_check_FH(data, REGULAR_FILE, false);
+	res_LOCK4->status = nfs4_sanity_check_file_FH(data, false);
 
 	if (res_LOCK4->status != NFS4_OK)
 		return NFS_REQ_ERROR;

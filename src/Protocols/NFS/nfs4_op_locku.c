@@ -102,7 +102,7 @@ enum nfs_req_result nfs4_op_locku(struct nfs_argop4 *op, compound_data_t *data,
 	resp->resop = NFS4_OP_LOCKU;
 	res_LOCKU4->status = NFS4_OK;
 
-	res_LOCKU4->status = nfs4_sanity_check_FH(data, REGULAR_FILE, false);
+	res_LOCKU4->status = nfs4_sanity_check_file_FH(data, false);
 
 	if (res_LOCKU4->status != NFS4_OK)
 		return NFS_REQ_ERROR;
