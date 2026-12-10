@@ -74,6 +74,7 @@ enum nfs_req_result nfs4_op_commit(struct nfs_argop4 *op, compound_data_t *data,
 	COMMIT4res *const res_COMMIT4 = &resp->nfs_resop4_u.opcommit;
 	fsal_status_t fsal_status = { 0, 0 };
 	struct gsh_buffdesc verf_desc;
+	count4 count;
 
 	resp->resop = NFS4_OP_COMMIT;
 	res_COMMIT4->status = NFS4_OK;
@@ -93,8 +94,18 @@ enum nfs_req_result nfs4_op_commit(struct nfs_argop4 *op, compound_data_t *data,
 	if (res_COMMIT4->status != NFS4_OK)
 		return NFS_REQ_ERROR;
 
-	fsal_status = fsal_commit(data->current_obj, arg_COMMIT4->offset,
-				  arg_COMMIT4->count);
+	count = arg_COMMIT4->count;
+
+	/* NFSv4.1 has no NFS4ERR_INVAL for COMMIT (RFC 8881 section 15.2).
+	 * A range that runs past 2^64 covers the rest of the file, and a
+	 * count of zero flushes "from the offset to the end of the file"
+	 * (section 18.3.3). NFSv4.0 keeps NFS4ERR_INVAL.
+	 */
+	if (data->minorversion > 0 && (uint64_t)count > ~arg_COMMIT4->offset)
+		count = 0;
+
+	fsal_status =
+		fsal_commit(data->current_obj, arg_COMMIT4->offset, count);
 	if (FSAL_IS_ERROR(fsal_status)) {
 		res_COMMIT4->status = nfs4_Errno_status(fsal_status);
 		return NFS_REQ_ERROR;
