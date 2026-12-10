@@ -824,10 +824,10 @@ struct nfs_client_id_t {
 			__ref_count, ##__VA_ARGS__);                         \
 	} while (0)
 
-#define EXCHGID4_FLAG_TLS_ESTABLISHED	0x00000001
-#define EXCHGID4_FLAG_MTLS_ESTABLISHED	0x00000002
-#define EXCHGID4_FLAG_RDMA_ESTABLISHED	0x00000004
-#define EXCHGID4_FLAG_EXTRA_MASK	0x00000007
+#define EXCHGID4_FLAG_TLS_ESTABLISHED 0x00000001
+#define EXCHGID4_FLAG_MTLS_ESTABLISHED 0x00000002
+#define EXCHGID4_FLAG_RDMA_ESTABLISHED 0x00000004
+#define EXCHGID4_FLAG_EXTRA_MASK 0x00000007
 
 /**
  * @brief Client owner record for verification and replacement
@@ -926,6 +926,7 @@ typedef struct state_nlm_block_data_t {
 typedef struct state_nfsv4_block_data_t {
 	time_t snbd_notified_eligible_time; /* Only valid for available locks */
 	time_t snbd_last_poll_time; /* Only valid for blocked locks */
+	time_t snbd_last_request_time; /* Last LOCK request from the client */
 } state_nfsv4_block_data_t;
 
 extern struct glist_head state_blocked_locks;
