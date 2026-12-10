@@ -332,6 +332,8 @@ nfsstat4 file_To_Fattr(compound_data_t *data, attrmask_t mask,
 bool nfs4_Fattr_Check_Access(fattr4 *, int);
 bool nfs4_Fattr_Check_Access_Bitmap(struct bitmap4 *, int);
 bool nfs4_Fattr_Supported(fattr4 *);
+bool nfs4_bitmap4_in_minorversion(compound_data_t *data,
+				  struct bitmap4 *bitmap);
 int nfs4_Fattr_cmp(fattr4 *, fattr4 *);
 
 bool nfs3_Fixup_FSALattr(struct fsal_obj_handle *obj,

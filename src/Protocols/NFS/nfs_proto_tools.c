@@ -375,8 +375,8 @@ static fattr_xdr_result encode_supported_attrs(XDR *xdr,
 		LogAttrlist(COMPONENT_NFS_V4, NIV_FULL_DEBUG, "attrs ",
 			    args->attrs, false);
 		if (atrib_supported(attr, args->attrs->supported)) {
-			bool __attribute__((unused))
-			res = set_attribute_in_bitmap(&bits, attr);
+			bool __attribute__((unused)) res =
+				set_attribute_in_bitmap(&bits, attr);
 
 			assert(res);
 		}
@@ -4065,8 +4065,9 @@ bool xdr_fattr4_encode(XDR *xdrs, struct xdr_attrs_args *args,
 		       args->data->current_obj != NULL) &&
 		      (attribute_to_set != FATTR4_FS_LAYOUT_TYPES) &&
 		      (attribute_to_set != FATTR4_LAYOUT_BLKSIZE)))) {
-			bool __attribute__((unused))
-			res = set_attribute_in_bitmap(bitmap, attribute_to_set);
+			bool __attribute__((unused)) res =
+				set_attribute_in_bitmap(bitmap,
+							attribute_to_set);
 			assert(res);
 			continue;
 		}
@@ -4535,6 +4536,32 @@ bool nfs4_Fattr_Supported(fattr4 *Fattr)
 			     supported ? "supported" : "not supported");
 
 		if (!supported)
+			return false;
+	}
+
+	return true;
+}
+
+/**
+ * @brief Check that the minor version defines every attribute in a bitmap
+ *
+ * RFC 8178 section 8.2: "When an attribute is used that is not known in
+ * the specified minor version, NFS4ERR_INVAL (as opposed to
+ * NFS4ERR_ATTRNOTSUPP) should be returned."
+ *
+ * @param[in] data    Compound request's data, for the minor version
+ * @param[in] bitmap  NFSv4 attribute bitmap
+ *
+ * @return true if the minor version defines every attribute in the bitmap.
+ */
+bool nfs4_bitmap4_in_minorversion(compound_data_t *data, struct bitmap4 *bitmap)
+{
+	int max_attr_idx = nfs4_max_attr_index(data);
+	int attribute;
+
+	for (attribute = next_attr_from_bitmap(bitmap, -1); attribute != -1;
+	     attribute = next_attr_from_bitmap(bitmap, attribute)) {
+		if (attribute > max_attr_idx)
 			return false;
 	}
 

@@ -79,6 +79,13 @@ enum nfs_req_result nfs4_op_verify(struct nfs_argop4 *op, compound_data_t *data,
 	if (res_VERIFY4->status != NFS4_OK)
 		return NFS_REQ_ERROR;
 
+	/* Refuse attributes that this minor version does not define */
+	if (!nfs4_bitmap4_in_minorversion(
+		    data, &arg_VERIFY4->obj_attributes.attrmask)) {
+		res_VERIFY4->status = NFS4ERR_INVAL;
+		return NFS_REQ_ERROR;
+	}
+
 	/* Get only attributes that are allowed to be read */
 	if (!nfs4_Fattr_Check_Access(&arg_VERIFY4->obj_attributes,
 				     FATTR4_ATTR_READ)) {
