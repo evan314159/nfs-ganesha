@@ -153,6 +153,13 @@ enum nfs_req_result nfs4_op_setattr(struct nfs_argop4 *op,
 		return NFS_REQ_ERROR;
 	}
 
+	/* Refuse attributes that this minor version does not define */
+	if (!nfs4_bitmap4_in_minorversion(
+		    data, &arg_SETATTR4->obj_attributes.attrmask)) {
+		res_SETATTR4->status = NFS4ERR_INVAL;
+		goto done;
+	}
+
 	/* Get only attributes that are allowed to be read */
 	if (!nfs4_Fattr_Check_Access(&arg_SETATTR4->obj_attributes,
 				     FATTR4_ATTR_WRITE)) {

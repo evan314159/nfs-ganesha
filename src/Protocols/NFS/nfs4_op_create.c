@@ -127,6 +127,13 @@ enum nfs_req_result nfs4_op_create(struct nfs_argop4 *op, compound_data_t *data,
 		goto out;
 	}
 
+	/* Refuse attributes that this minor version does not define */
+	if (!nfs4_bitmap4_in_minorversion(data,
+					  &arg_CREATE4->createattrs.attrmask)) {
+		res_CREATE4->status = NFS4ERR_INVAL;
+		goto out;
+	}
+
 	/* Ask only for supported attributes */
 	if (!nfs4_Fattr_Supported(&arg_CREATE4->createattrs)) {
 		res_CREATE4->status = NFS4ERR_ATTRNOTSUPP;

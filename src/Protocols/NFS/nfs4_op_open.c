@@ -751,6 +751,12 @@ static void open4_ex_create_args(OPEN4args *arg, compound_data_t *data,
 		arg_attrs = &createhow->createhow4_u.ch_createboth.cva_attrs;
 
 	if (arg_attrs != NULL) {
+		/* Refuse attributes that this minor version does not define */
+		if (!nfs4_bitmap4_in_minorversion(data, &arg_attrs->attrmask)) {
+			res_OPEN4->status = NFS4ERR_INVAL;
+			return;
+		}
+
 		/* Check if asked attributes are correct */
 		if (!nfs4_Fattr_Supported(arg_attrs)) {
 			res_OPEN4->status = NFS4ERR_ATTRNOTSUPP;
