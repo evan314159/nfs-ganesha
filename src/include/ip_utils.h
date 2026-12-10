@@ -122,13 +122,14 @@ static inline void *socket_addr(sockaddr_t *addr)
 	}
 }
 
+/* The length of the address that socket_addr() returns */
 static inline size_t socket_addr_len(sockaddr_t *addr)
 {
 	switch (addr->ss_family) {
 	case AF_INET:
-		return sizeof(struct sockaddr_in);
+		return sizeof(struct in_addr);
 	case AF_INET6:
-		return sizeof(struct sockaddr_in6);
+		return sizeof(struct in6_addr);
 #ifdef RPC_VSOCK
 	case AF_VSOCK:
 		return sizeof(((struct sockaddr_vm *)addr)->svm_cid);
