@@ -50,6 +50,62 @@
 #endif
 
 /**
+ * @brief Drop delegated times that are earlier than the file's times
+ *
+ * RFC 9754 section 5: when the fattr4_time_deleg_access or
+ * fattr4_time_deleg_modify time a client presents is before the file's
+ * time_access or time_modify, the update is ignored.
+ *
+ * @param[in]     obj      File being changed
+ * @param[in]     attrmask Attributes in the SETATTR request
+ * @param[in,out] sattr    Converted attributes; ATTR_ATIME or ATTR_MTIME
+ *                         is cleared when that time is to be ignored
+ */
+static void ignore_earlier_deleg_times(struct fsal_obj_handle *obj,
+				       struct bitmap4 *attrmask,
+				       struct fsal_attrlist *sattr)
+{
+	bool deleg_atime = attribute_is_set(attrmask, FATTR4_TIME_DELEG_ACCESS);
+	bool deleg_mtime = attribute_is_set(attrmask, FATTR4_TIME_DELEG_MODIFY);
+	struct fsal_attrlist cur;
+	fsal_status_t status;
+
+	if (!deleg_atime && !deleg_mtime)
+		return;
+
+	fsal_prepare_attrs(&cur, ATTR_ATIME | ATTR_MTIME);
+	status = obj->obj_ops->getattrs(obj, &cur);
+
+	if (FSAL_IS_ERROR(status)) {
+		/* Let the setattr itself report the problem */
+		fsal_release_attrs(&cur);
+		return;
+	}
+
+	if (deleg_atime && FSAL_TEST_MASK(cur.valid_mask, ATTR_ATIME) &&
+	    gsh_time_cmp(&sattr->atime, &cur.atime) < 0) {
+		LogDebug(COMPONENT_NFS_V4,
+			 "Ignoring FATTR4_TIME_DELEG_ACCESS %" PRIu64
+			 ".%09ld, before time_access %" PRIu64 ".%09ld",
+			 (uint64_t)sattr->atime.tv_sec, sattr->atime.tv_nsec,
+			 (uint64_t)cur.atime.tv_sec, cur.atime.tv_nsec);
+		FSAL_UNSET_MASK(sattr->valid_mask, ATTR_ATIME);
+	}
+
+	if (deleg_mtime && FSAL_TEST_MASK(cur.valid_mask, ATTR_MTIME) &&
+	    gsh_time_cmp(&sattr->mtime, &cur.mtime) < 0) {
+		LogDebug(COMPONENT_NFS_V4,
+			 "Ignoring FATTR4_TIME_DELEG_MODIFY %" PRIu64
+			 ".%09ld, before time_modify %" PRIu64 ".%09ld",
+			 (uint64_t)sattr->mtime.tv_sec, sattr->mtime.tv_nsec,
+			 (uint64_t)cur.mtime.tv_sec, cur.mtime.tv_nsec);
+		FSAL_UNSET_MASK(sattr->valid_mask, ATTR_MTIME);
+	}
+
+	fsal_release_attrs(&cur);
+}
+
+/**
  * @brief The NFS4_OP_SETATTR operation.
  *
  * This functions handles the NFS4_OP_SETATTR operation in NFSv4. This
@@ -214,13 +270,24 @@ enum nfs_req_result nfs4_op_setattr(struct nfs_argop4 *op,
 	 */
 	squash_setattr(&sattr);
 
+	ignore_earlier_deleg_times(data->current_obj,
+				   &arg_SETATTR4->obj_attributes.attrmask,
+				   &sattr);
+
 	/* If a SETATTR comes with an open stateid, and size is being
 	 * set, then the open MUST be for write (checked above), so
 	 * is_open_write is simple at this stage, it's just a check that
 	 * we have an open owner.
 	 */
-	fsal_status =
-		fsal_setattr(data->current_obj, false, state_found, &sattr);
+	if (sattr.valid_mask == 0) {
+		/* Nothing left to set: only delegated times that were
+		 * ignored.
+		 */
+		fsal_status = fsalstat(ERR_FSAL_NO_ERROR, 0);
+	} else {
+		fsal_status = fsal_setattr(data->current_obj, false,
+					   state_found, &sattr);
+	}
 
 	/* Release the attributes (may release an explicit or inherited ACL) */
 	fsal_release_attrs(&sattr);
