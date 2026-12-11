@@ -249,6 +249,7 @@ nfsstat4 nfs4_sanity_check_FH(compound_data_t *data,
 			      bool ds_allowed);
 
 nfsstat4 nfs4_sanity_check_file_FH(compound_data_t *data, bool ds_allowed);
+nfsstat4 nfs4_sanity_check_dir_FH(compound_data_t *data, bool ds_allowed);
 
 nfsstat4 nfs4_sanity_check_saved_FH(compound_data_t *data, int required_type,
 				    bool ds_allowed);
