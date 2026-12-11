@@ -132,10 +132,13 @@ static enum nfs_req_result allocate_deallocate(compound_data_t *data,
 		}
 
 		/* This is an ALLOCATE operation, this means that the file
-		 * MUST have been opened for writing
+		 * MUST have been opened for writing.  A write delegation
+		 * has no open mode to check; state_data.share is only valid
+		 * for an open state.
 		 */
-		if (state != NULL && (state->state_data.share.share_access &
-				      OPEN4_SHARE_ACCESS_WRITE) == 0) {
+		if (state->state_type == STATE_TYPE_SHARE &&
+		    (state->state_data.share.share_access &
+		     OPEN4_SHARE_ACCESS_WRITE) == 0) {
 			/* Bad open mode, return NFS4ERR_OPENMODE */
 			*status = NFS4ERR_OPENMODE;
 			if (isDebug(COMPONENT_STATE)) {
