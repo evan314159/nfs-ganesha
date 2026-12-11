@@ -2970,9 +2970,12 @@ static fsal_status_t glusterfs_setattr2(struct fsal_obj_handle *obj_hdl,
 
 			if (FSAL_IS_ERROR(status))
 				goto out;
-			/* setting the ACL will set the */
-			/* mode-bits too if not already passed */
-			FSAL_SET_MASK(mask, GLAPI_SET_ATTR_MODE);
+			/* Setting the ACL sets the permission bits of the
+			 * mode. Don't also set the mode unless the client
+			 * passed one: buffstat.st_mode is zero then, and it
+			 * would clear SUID, SGID and SVTX, which RFC 8881
+			 * section 6.4.1.2 says SHOULD remain unchanged.
+			 */
 		}
 	} else if (FSAL_TEST_MASK(attrib_set->valid_mask, ATTR_ACL)) {
 		status = fsalstat(ERR_FSAL_ATTRNOTSUPP, 0);
