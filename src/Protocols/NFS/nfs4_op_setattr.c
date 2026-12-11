@@ -186,15 +186,23 @@ enum nfs_req_result nfs4_op_setattr(struct nfs_argop4 *op,
 	 */
 	if ((FSAL_TEST_MASK(sattr.valid_mask, ATTR_SIZE)) ||
 	    (FSAL_TEST_MASK(sattr.valid_mask, ATTR4_SPACE_RESERVED))) {
-		/* Setting the size of a directory is prohibited */
-		if (data->current_filetype == DIRECTORY) {
+		/* Setting the size of a directory is prohibited.
+		 * RFC 8881 section 15.2 doesn't list NFS4ERR_ISDIR for
+		 * SETATTR, and section 15.1.2.9 gives NFS4ERR_WRONG_TYPE
+		 * for an object of the wrong type, so NFSv4.1 returns that
+		 * for every object that isn't a regular file.
+		 */
+		if (data->current_filetype == DIRECTORY &&
+		    data->minorversion == 0) {
 			res_SETATTR4->status = NFS4ERR_ISDIR;
 			goto done;
 		}
 
 		/* Object should be a file */
 		if (data->current_obj->type != REGULAR_FILE) {
-			res_SETATTR4->status = NFS4ERR_INVAL;
+			res_SETATTR4->status = data->minorversion == 0
+						       ? NFS4ERR_INVAL
+						       : NFS4ERR_WRONG_TYPE;
 			goto done;
 		}
 
