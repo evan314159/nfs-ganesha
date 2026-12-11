@@ -2568,13 +2568,18 @@ encode_support_exclusive_create(XDR *xdr, struct xdr_attrs_args *args)
 {
 	struct bitmap4 bits;
 	int attr, offset;
+	int max_attr_idx;
 
 	bool __attribute__((unused)) res;
 
 	memset(&bits, 0, sizeof(bits));
-	for (attr = FATTR4_SUPPORTED_ATTRS; attr <= FATTR4_MAX_ATTR_INDEX;
-	     attr++) {
-		if (fattr4tab[attr].supported) {
+	max_attr_idx = nfs4_max_attr_index(args->data);
+
+	/* Only attributes in supported_attrs, which depend on the minor
+	 * version and on what the FSAL supports.
+	 */
+	for (attr = FATTR4_SUPPORTED_ATTRS; attr <= max_attr_idx; attr++) {
+		if (atrib_supported(attr, args->attrs->supported)) {
 			res = set_attribute_in_bitmap(&bits, attr);
 			assert(res);
 		}
