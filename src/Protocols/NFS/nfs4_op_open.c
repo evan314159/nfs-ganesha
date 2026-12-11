@@ -1031,12 +1031,20 @@ static void open4_ex(OPEN4args *arg, compound_data_t *data, OPEN4res *res_OPEN4,
 
 		if (file_obj->type == DIRECTORY) {
 			res_OPEN4->status = NFS4ERR_ISDIR;
-		} else {
-			/* All special nodes must return NFS4ERR_SYMLINK for
-			 * proper client behavior per this linux-nfs post:
+		} else if (file_obj->type == SYMBOLIC_LINK ||
+			   data->minorversion == 0) {
+			/* NFSv4.0 has no NFS4ERR_WRONG_TYPE, so all special
+			 * nodes return NFS4ERR_SYMLINK for proper client
+			 * behavior per this linux-nfs post:
 			 * http://marc.info/?l=linux-nfs&m=131342421825436&w=2
 			 */
 			res_OPEN4->status = NFS4ERR_SYMLINK;
+		} else {
+			/* RFC 8881 section 18.16.4: "If the component is
+			 * neither of those but not an ordinary file, the
+			 * error NFS4ERR_WRONG_TYPE is returned."
+			 */
+			res_OPEN4->status = NFS4ERR_WRONG_TYPE;
 		}
 
 		goto out;
