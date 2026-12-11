@@ -3920,7 +3920,9 @@ nfsstat4 file_To_Fattr(compound_data_t *data, attrmask_t request_mask,
 		/* RFC 8881 section 10.4.3: the delegation holder has modified
 		 * the file. Return the constructed change attribute, the size
 		 * from the CB_GETATTR reply, and the current time for
-		 * time_modify and time_metadata.
+		 * time_modify and time_metadata.  If the holder reported
+		 * fattr4_time_deleg_modify (RFC 9754 section 5), that is the
+		 * modify time instead.
 		 */
 		LogDebug(COMPONENT_NFS_V4,
 			 "Overriding attributes with callback attributes");
@@ -3931,7 +3933,11 @@ nfsstat4 file_To_Fattr(compound_data_t *data, attrmask_t request_mask,
 			data->current_obj->state_hdl->file.cbgetattr.change;
 		attr->filesize =
 			data->current_obj->state_hdl->file.cbgetattr.filesize;
-		now(&attr->mtime);
+		if (data->current_obj->state_hdl->file.cbgetattr.have_mtime)
+			attr->mtime = data->current_obj->state_hdl->file
+					      .cbgetattr.mtime;
+		else
+			now(&attr->mtime);
 		attr->ctime = attr->mtime;
 
 		LogDebug(COMPONENT_NFS_V4,

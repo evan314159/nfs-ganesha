@@ -266,6 +266,7 @@ void reset_cbgetattr_stats(struct fsal_obj_handle *obj)
 
 	cbgetattr->state = CB_GETATTR_NONE;
 	cbgetattr->modified = false;
+	cbgetattr->have_mtime = false;
 }
 
 /**

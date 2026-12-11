@@ -1928,7 +1928,20 @@ enum cbgetattr_state handle_getattr_response(struct cbgetattr_context *cbg_ctx,
 
 	up_attr.filesize = obj->state_hdl->file.cbgetattr.filesize;
 	up_attr.change = obj->state_hdl->file.cbgetattr.change;
-	now(&up_attr.mtime);
+	obj->state_hdl->file.cbgetattr.have_mtime =
+		FSAL_TEST_MASK(rsp_attr.valid_mask, ATTR_MTIME);
+	if (obj->state_hdl->file.cbgetattr.have_mtime) {
+		/* The holder of a delegation with delegated timestamps
+		 * reported fattr4_time_deleg_modify (RFC 9754 section 5).
+		 * Use it, not the server's current time, and move ctime to
+		 * it as well.  nfs4_Fattr_To_FSAL_attr() has already
+		 * clamped a time in the future to the present.
+		 */
+		up_attr.mtime = rsp_attr.mtime;
+		obj->state_hdl->file.cbgetattr.mtime = rsp_attr.mtime;
+	} else {
+		now(&up_attr.mtime);
+	}
 	up_attr.ctime = up_attr.mtime;
 
 	fsal_status = event_func->update(event_func, &key, &up_attr, upflags);

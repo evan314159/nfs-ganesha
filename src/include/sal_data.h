@@ -1025,6 +1025,9 @@ struct cbgetattr_rsp {
 	uint64_t change;
 	uint64_t filesize;
 	bool modified;
+	/* fattr4_time_deleg_modify from the holder (RFC 9754), if any */
+	bool have_mtime;
+	struct timespec mtime;
 };
 typedef struct cbgetattr_rsp cbgetattr_t;
 
