@@ -1235,9 +1235,12 @@ nfsstat4 nfs4_check_stateid_acquire_state_lock(
 	}
 
 	/* Whether stateid.seqid may be zero depends on the state type
-	   exclusively, See RFC 5661 pp. 161,287-288. */
+	   exclusively, See RFC 5661 pp. 161,287-288. A zero seqid
+	   meaning the current seqid is NFSv4.1 only (RFC 8881 section
+	   8.2.2). In NFSv4.0 a zero seqid is checked like any other, so
+	   it is older than the current one (RFC 7530 section 9.1.4.4). */
 	if ((state2->state_type == STATE_TYPE_LAYOUT) ||
-	    (stateid->seqid != 0)) {
+	    (stateid->seqid != 0) || (data->minorversion == 0)) {
 		/* Check seqid in stateid */
 
 		/*
