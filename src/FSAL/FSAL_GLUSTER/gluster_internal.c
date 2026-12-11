@@ -76,44 +76,12 @@ fsal_status_t gluster2fsal_error(const int err)
 void stat2fsal_attributes(const struct stat *buffstat,
 			  struct fsal_attrlist *fsalattr)
 {
-	/* Indicate which attributes we have set without affecting the
-	 * other bits in the mask.
+	/* gfapi fills in the timespec fields, so use the common conversion,
+	 * which keeps nanoseconds in atime, ctime and mtime and builds the
+	 * change attribute from them the same way the other FSAL_GLUSTER
+	 * paths (lookup, create, open) do.
 	 */
-	fsalattr->valid_mask |= ATTRS_POSIX;
-	fsalattr->supported = op_ctx->fsal_export->exp_ops.fs_supported_attrs(
-		op_ctx->fsal_export);
-
-	/* Fills the output struct */
-	fsalattr->type = posix2fsal_type(buffstat->st_mode);
-
-	fsalattr->filesize = buffstat->st_size;
-
-	fsalattr->fsid = posix2fsal_fsid(buffstat->st_dev);
-
-	fsalattr->fileid = buffstat->st_ino;
-
-	fsalattr->mode = unix2fsal_mode(buffstat->st_mode);
-
-	fsalattr->numlinks = buffstat->st_nlink;
-
-	fsalattr->owner = buffstat->st_uid;
-
-	fsalattr->group = buffstat->st_gid;
-
-	/** @todo: gfapi currently only fills in the legacy time_t fields
-	 *         when it supports the timespec fields calls to this
-	 *         function should be replaced with calls to
-	 *         posix2fsal_attributes rather than changing this code.
-	 */
-	fsalattr->atime = posix2fsal_time(buffstat->st_atime, 0);
-	fsalattr->ctime = posix2fsal_time(buffstat->st_ctime, 0);
-	fsalattr->mtime = posix2fsal_time(buffstat->st_mtime, 0);
-
-	fsalattr->change = MAX(buffstat->st_mtime, buffstat->st_ctime);
-
-	fsalattr->spaceused = buffstat->st_blocks * S_BLKSIZE;
-
-	fsalattr->rawdev = posix2fsal_devt(buffstat->st_rdev);
+	posix2fsal_attributes_all(buffstat, fsalattr);
 
 	/* Disable seclabels if not enabled in config */
 	if (!op_ctx_export_has_option(EXPORT_OPTION_SECLABEL_SET))
