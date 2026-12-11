@@ -2668,7 +2668,9 @@ static fsal_status_t glusterfs_lease_op2(struct fsal_obj_handle *obj_hdl,
 	struct glusterfs_fd temp_fd = GLUSTERFS_FD_INIT;
 	struct fsal_fd *out_fd;
 	fsal_openflags_t openflags = FSAL_O_RDWR;
-	struct glusterfs_handle *myself = NULL;
+	struct glusterfs_handle *myself =
+		container_of(obj_hdl, struct glusterfs_handle, handle);
+	struct glusterfs_fd *deleg_fd;
 	struct glfs_lease lease = {
 		0,
 	};
@@ -2678,20 +2680,30 @@ static fsal_status_t glusterfs_lease_op2(struct fsal_obj_handle *obj_hdl,
 
 	assert(state != NULL);
 
-	myself = container_of(obj_hdl, struct glusterfs_handle, handle);
+	/* The delegation's own state remembers the lease it took.  Each
+	 * client takes its own lease, so this can't be kept per file.
+	 */
+	deleg_fd = &container_of(state, struct glusterfs_state_fd, state)
+			    ->glusterfs_fd;
 
 	switch (deleg) {
 	case FSAL_DELEG_NONE:
 		lease.cmd = GLFS_UNLK_LEASE;
-		openflags = FSAL_O_ANY;
-		/* 'myself' should contain the lease_type obtained.
-		 * If not, we had already unlocked the lease and this is
-		 * duplicate request. Return as noop. */
-		if (myself->lease_type == 0) {
+		/* No lease recorded: it was never taken or is already
+		 * released.  Nothing to do.
+		 */
+		if (deleg_fd->lease_type == 0) {
 			LogDebug(COMPONENT_FSAL, "No lease found to unlock");
 			return status;
 		}
-		lease.lease_type = myself->lease_type;
+		lease.lease_type = deleg_fd->lease_type;
+		/* glfs_lease() refuses with EINVAL, even for an unlock, an
+		 * fd whose open mode doesn't fit the lease type: a read
+		 * lease needs an fd open for reading, a write lease one
+		 * open for writing.
+		 */
+		openflags = lease.lease_type == GLFS_RD_LEASE ? FSAL_O_READ
+							      : FSAL_O_WRITE;
 		break;
 	case FSAL_DELEG_RD:
 		lease.cmd = GLFS_SET_LEASE;
@@ -2722,14 +2734,27 @@ static fsal_status_t glusterfs_lease_op2(struct fsal_obj_handle *obj_hdl,
 
 	my_fd = container_of(out_fd, struct glusterfs_fd, fsal_fd);
 
-	/* Since we open unique fd for each NFSv4.x OPEN
-	 * operation, we should have had lease_id set
-	 */
-	memcpy(lease.lease_id, my_fd->lease_id, GLAPI_LEASE_ID_SIZE);
+	if (deleg == FSAL_DELEG_NONE) {
+		/* Release the lease under the ID it was taken with.  The
+		 * holder may have closed every open of the file, and then
+		 * out_fd is the global fd, whose lease ID is that of
+		 * whichever client opened it.
+		 */
+		memcpy(lease.lease_id, deleg_fd->lease_id, GLAPI_LEASE_ID_SIZE);
+	} else {
+		/* Since we open unique fd for each NFSv4.x OPEN
+		 * operation, we should have had lease_id set
+		 */
+		memcpy(lease.lease_id, my_fd->lease_id, GLAPI_LEASE_ID_SIZE);
+	}
 
+	(void)setglustercreds(glfs_export, &my_fd->creds.caller_uid,
+			      &my_fd->creds.caller_gid,
+			      my_fd->creds.caller_glen,
+			      my_fd->creds.caller_garray, lease.lease_id,
+			      GLAPI_LEASE_ID_SIZE, (char *)__FILE__, __LINE__,
+			      (char *)__func__);
 	errno = 0;
-
-	SET_GLUSTER_CREDS_MY_FD(glfs_export, my_fd);
 
 	retval = glfs_lease(my_fd->glfd, &lease, NULL, NULL);
 
@@ -2743,12 +2768,12 @@ static fsal_status_t glusterfs_lease_op2(struct fsal_obj_handle *obj_hdl,
 		 * granted.
 		 */
 		status = gluster2fsal_error(retval);
+	} else if (deleg == FSAL_DELEG_NONE) {
+		deleg_fd->lease_type = 0;
+		memset(deleg_fd->lease_id, 0, GLAPI_LEASE_ID_SIZE);
 	} else {
-		if (deleg == FSAL_DELEG_NONE) { /* reset lease_type */
-			myself->lease_type = 0;
-		} else {
-			myself->lease_type = lease.lease_type;
-		}
+		deleg_fd->lease_type = lease.lease_type;
+		memcpy(deleg_fd->lease_id, lease.lease_id, GLAPI_LEASE_ID_SIZE);
 	}
 
 	RESET_GLUSTER_CREDS(glfs_export);

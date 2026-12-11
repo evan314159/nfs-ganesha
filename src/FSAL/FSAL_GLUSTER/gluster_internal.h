@@ -166,6 +166,10 @@ struct glusterfs_fd {
 	struct user_cred creds; /* user creds opening fd*/
 #ifdef USE_GLUSTER_DELEGATION
 	char lease_id[GLAPI_LEASE_ID_SIZE];
+	/* In a delegation's state: the lease the delegation took
+	 * (NONE, RD or RW), held under lease_id.
+	 */
+	glfs_lease_types_t lease_type;
 #endif
 };
 
@@ -191,10 +195,6 @@ struct glusterfs_handle {
 	uint64_t rw_issued;
 	uint64_t rw_serial;
 	uint64_t rw_max_len;
-#ifdef USE_GLUSTER_DELEGATION
-	glfs_lease_types_t lease_type; /* Store lease_type granted to
-					 this file: NONE,RD or RW */
-#endif
 };
 
 /* Structures defined for PNFS */
