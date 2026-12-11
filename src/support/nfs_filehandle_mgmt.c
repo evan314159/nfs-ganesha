@@ -507,6 +507,31 @@ nfsstat4 nfs4_sanity_check_file_FH(compound_data_t *data, bool ds_allowed)
 } /* nfs4_sanity_check_file_FH */
 
 /**
+ * @brief Check the current filehandle of an operation on a directory
+ *
+ * RFC 8881 section 15.2 doesn't list NFS4ERR_SYMLINK for CREATE,
+ * READDIR, REMOVE, RENAME or SECINFO, so NFSv4.1 returns NFS4ERR_NOTDIR
+ * when the current filehandle is a symbolic link. CREATE and REMOVE say
+ * so directly (sections 18.4.3 and 18.25.3). NFSv4.0 keeps
+ * NFS4ERR_SYMLINK. LINK, LOOKUP and LOOKUPP may return NFS4ERR_SYMLINK
+ * at every minor version and use nfs4_sanity_check_FH().
+ *
+ * @param data       [IN] Compound_data_t for the operation to check
+ * @param ds_allowed [IN] true if DS handles are allowed.
+ *
+ * @return NFSv4 status codes
+ */
+nfsstat4 nfs4_sanity_check_dir_FH(compound_data_t *data, bool ds_allowed)
+{
+	nfsstat4 status = nfs4_sanity_check_FH(data, DIRECTORY, ds_allowed);
+
+	if (status == NFS4ERR_SYMLINK && data->minorversion > 0)
+		return NFS4ERR_NOTDIR;
+
+	return status;
+} /* nfs4_sanity_check_dir_FH */
+
+/**
  * @brief Do basic checks on the SavedFH
  *
  * This function performs basic checks to make sure the supplied

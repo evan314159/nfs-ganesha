@@ -108,7 +108,7 @@ enum nfs_req_result nfs4_op_secinfo(struct nfs_argop4 *op,
 
 	/* Do basic checks on a filehandle SecInfo is done only on a directory
 	 */
-	res_SECINFO4->status = nfs4_sanity_check_FH(data, DIRECTORY, false);
+	res_SECINFO4->status = nfs4_sanity_check_dir_FH(data, false);
 
 	if (res_SECINFO4->status != NFS4_OK)
 		goto out;
