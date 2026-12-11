@@ -309,6 +309,8 @@ fsal_status_t ceph_set_acl(struct ceph_export *export,
 	acl_entry_t base_entry;
 	acl_permset_t base_perm;
 	struct ceph_statx stx;
+	fsal_ace_t *ace;
+	bool has_special_ace = false;
 
 	if (!attrs->acl) {
 		LogWarn(COMPONENT_FSAL, "acl is empty");
@@ -338,8 +340,19 @@ fsal_status_t ceph_set_acl(struct ceph_export *export,
 	 * leaves ACL_USER_OBJ, ACL_GROUP_OBJ, and ACL_OTHER with zero
 	 * permissions because there is nothing to derive them from.
 	 */
+	for (ace = attrs->acl->aces; ace < attrs->acl->aces + attrs->acl->naces;
+	     ace++) {
+		if (IS_FSAL_ACE_SPECIAL_OWNER(*ace) ||
+		    IS_FSAL_ACE_SPECIAL_GROUP(*ace) ||
+		    IS_FSAL_ACE_SPECIAL_EVERYONE(*ace))
+			has_special_ace = true;
+	}
+
+	/* An ACL that has an OWNER@, GROUP@ or EVERYONE@ ACE sets the base
+	 * entries itself, even to no permissions (RFC 8881 section 6.3.2).
+	 */
 	base_entry = find_entry(acl, ACL_USER_OBJ, 0);
-	if (base_entry != NULL &&
+	if (!has_special_ace && base_entry != NULL &&
 	    acl_get_permset(base_entry, &base_perm) == 0 &&
 	    acl_get_perm(base_perm, ACL_READ) == 0 &&
 	    acl_get_perm(base_perm, ACL_WRITE) == 0 &&

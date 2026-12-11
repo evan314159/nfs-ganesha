@@ -57,6 +57,17 @@ bool is_ace_valid_for_inherited_acl_entry(fsal_ace_t *ace)
 }
 
 /*
+ * RFC 8881 section 6.3.2 sets a write mode bit "if and only if
+ * ACE4_WRITE_DATA and ACE4_APPEND_DATA are both set". POSIX has one write
+ * permission, so an ALLOW ACE grants it only with both bits, and a DENY ACE
+ * with either bit takes it away.
+ */
+#define ACE_ALLOWS_WRITE(ace) \
+	(IS_FSAL_ACE_WRITE_DATA(ace) && IS_FSAL_ACE_APPEND_DATA(ace))
+#define ACE_DENIES_WRITE(ace) \
+	(IS_FSAL_ACE_WRITE_DATA(ace) || IS_FSAL_ACE_APPEND_DATA(ace))
+
+/*
  * Check whether given perm(ACL_READ, ACL_WRITE or ACL_EXECUTE) is allowed for
  * a permset, it depends on given ace and permset of @EVERYONE entry.
  */
@@ -69,7 +80,7 @@ bool isallow(fsal_ace_t *ace, acl_permset_t everyone, acl_perm_t perm)
 		ret |= IS_FSAL_ACE_READ_DATA(*ace);
 		break;
 	case ACL_WRITE:
-		ret |= IS_FSAL_ACE_WRITE_DATA(*ace);
+		ret |= ACE_ALLOWS_WRITE(*ace);
 		break;
 	case ACL_EXECUTE:
 		ret |= IS_FSAL_ACE_EXECUTE(*ace);
@@ -571,14 +582,14 @@ acl_t fsal_acl_2_posix_acl(fsal_acl_t *p_fsalacl, acl_type_t type)
 			if (IS_FSAL_ACE_DENY(*f_ace)) {
 				if (IS_FSAL_ACE_READ_DATA(*f_ace))
 					deny_e_r = true;
-				if (IS_FSAL_ACE_WRITE_DATA(*f_ace))
+				if (ACE_DENIES_WRITE(*f_ace))
 					deny_e_w = true;
 				if (IS_FSAL_ACE_EXECUTE(*f_ace))
 					deny_e_x = true;
 			} else if (IS_FSAL_ACE_ALLOW(*f_ace)) {
 				if (IS_FSAL_ACE_READ_DATA(*f_ace) && !deny_e_r)
 					acl_add_perm(e_a_permset, ACL_READ);
-				if (IS_FSAL_ACE_WRITE_DATA(*f_ace) && !deny_e_w)
+				if (ACE_ALLOWS_WRITE(*f_ace) && !deny_e_w)
 					acl_add_perm(e_a_permset, ACL_WRITE);
 				if (IS_FSAL_ACE_EXECUTE(*f_ace) && !deny_e_x)
 					acl_add_perm(e_a_permset, ACL_EXECUTE);
@@ -674,7 +685,7 @@ acl_t fsal_acl_2_posix_acl(fsal_acl_t *p_fsalacl, acl_type_t type)
 		if (IS_FSAL_ACE_DENY(*f_ace)) {
 			if (IS_FSAL_ACE_READ_DATA(*f_ace))
 				acl_add_perm(d_permset, ACL_READ);
-			if (IS_FSAL_ACE_WRITE_DATA(*f_ace))
+			if (ACE_DENIES_WRITE(*f_ace))
 				acl_add_perm(d_permset, ACL_WRITE);
 			if (IS_FSAL_ACE_EXECUTE(*f_ace))
 				acl_add_perm(d_permset, ACL_EXECUTE);
@@ -689,7 +700,7 @@ acl_t fsal_acl_2_posix_acl(fsal_acl_t *p_fsalacl, acl_type_t type)
 			if (IS_FSAL_ACE_ALLOW(*f_ace)) {
 				if IS_FSAL_ACE_READ_DATA (*f_ace)
 					acl_add_perm(a_permset, ACL_READ);
-				if IS_FSAL_ACE_WRITE_DATA (*f_ace)
+				if (ACE_ALLOWS_WRITE(*f_ace))
 					acl_add_perm(a_permset, ACL_WRITE);
 				if IS_FSAL_ACE_EXECUTE (*f_ace)
 					acl_add_perm(a_permset, ACL_EXECUTE);
@@ -713,6 +724,33 @@ acl_t fsal_acl_2_posix_acl(fsal_acl_t *p_fsalacl, acl_type_t type)
 		    IS_FSAL_ACE_IFLAG(*f_ace, FSAL_ACE_FLAG_MASK_EXECUTE_DENY))
 			acl_add_perm(a_permset, ACL_EXECUTE);
 	}
+	/* EVERYONE@ applies to the owner and the group too (RFC 8881
+	 * section 6.3.2), but the loop above adds it only to entries that
+	 * have an ACE of their own. Add it to ACL_USER_OBJ and
+	 * ACL_GROUP_OBJ, unless their own DENY ACEs remove it.
+	 */
+	for (i = 0; i < 2; i++) {
+		static const acl_tag_t obj_tags[] = { ACL_USER_OBJ,
+						      ACL_GROUP_OBJ };
+		static const acl_perm_t perms[] = { ACL_READ, ACL_WRITE,
+						    ACL_EXECUTE };
+		int p;
+
+		a_entry = get_entry(allow_acl, obj_tags[i], 0);
+		d_entry = get_entry(deny_acl, obj_tags[i], 0);
+		if (acl_get_permset(a_entry, &a_permset) ||
+		    acl_get_permset(d_entry, &d_permset)) {
+			LogWarn(COMPONENT_FSAL,
+				"Cannot retrieve permission set");
+			continue;
+		}
+		for (p = 0; p < 3; p++) {
+			if (acl_get_perm(e_a_permset, perms[p]) == 1 &&
+			    !isdeny(d_permset, e_d_permset, perms[p]))
+				acl_add_perm(a_permset, perms[p]);
+		}
+	}
+
 	if (!mask_set && mask) {
 		ret = acl_calc_mask(&allow_acl);
 		if (ret)
