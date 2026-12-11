@@ -147,7 +147,7 @@ enum nfs_req_result nfs4_op_open_downgrade(struct nfs_argop4 *op,
 	if (res_OPEN_DOWNGRADE4->status != NFS4_OK) {
 		LogEvent(COMPONENT_STATE, "Failed to open downgrade: %s",
 			 cause);
-		goto out;
+		goto save;
 	}
 
 	/* Successful exit */
@@ -156,7 +156,11 @@ enum nfs_req_result nfs4_op_open_downgrade(struct nfs_argop4 *op,
 	/* Handle stateid/seqid for success */
 	update_stateid_locked(state_found, &resok->open_stateid, data, tag);
 
-	/* Save the response in the open owner */
+save:
+	/* Save the response in the open owner. The seqid advances even
+	 * when the downgrade fails (RFC 7530 section 9.1.7), so a resend
+	 * gets this response and the next request uses seqid + 1.
+	 */
 	if (data->minorversion == 0) {
 		Copy_nfs4_state_req(open_owner, arg_OPEN_DOWNGRADE4->seqid, op,
 				    state_obj, resp, tag);
