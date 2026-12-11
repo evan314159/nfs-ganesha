@@ -1874,6 +1874,33 @@ fsal_status_t fsal_rename(struct fsal_obj_handle *dir_src, const char *oldname,
 		fsal_status = fsalstat(ERR_FSAL_INVAL, 0);
 		goto out;
 	}
+
+	/* If oldname and newname are the same file, for example hard links
+	 * of each other, RENAME does nothing and succeeds (RFC 8881 section
+	 * 18.26.3, POSIX rename()).  Don't pass it to the FSAL: a backend
+	 * may still update the directories' times, which changes their
+	 * change attribute.
+	 */
+	{
+		struct fsal_obj_handle *lookup_dst = NULL;
+		fsal_status_t dst_status;
+
+		dst_status = fsal_lookup(dir_dest, newname, &lookup_dst, NULL);
+		if (!FSAL_IS_ERROR(dst_status)) {
+			bool same = lookup_dst == lookup_src;
+
+			lookup_dst->obj_ops->put_ref(lookup_dst);
+			if (same) {
+				LogFullDebug(
+					COMPONENT_FSAL,
+					"Rename (%p,%s)->(%p,%s) : same file, nothing to do",
+					dir_src, oldname, dir_dest, newname);
+				fsal_status = fsalstat(ERR_FSAL_NO_ERROR, 0);
+				goto out;
+			}
+		}
+	}
+
 	/* *
 	 * added conflicts check for destination in MDCACHE layer
 	 */
