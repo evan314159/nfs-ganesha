@@ -187,6 +187,8 @@ enum nfs_req_result nfs4_op_close(struct nfs_argop4 *op, compound_data_t *data,
 		res_CLOSE4->status = nfs_status;
 		LogDebug(COMPONENT_STATE,
 			 "CLOSE failed nfs4_check_stateid_acquire_state_lock");
+		nfs4_save_stateid_error(data, &arg_CLOSE4->open_stateid,
+					arg_CLOSE4->seqid, op, resp, close_tag);
 		return NFS_REQ_ERROR;
 	}
 

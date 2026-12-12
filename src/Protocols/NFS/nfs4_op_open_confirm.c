@@ -95,6 +95,9 @@ enum nfs_req_result nfs4_op_open_confirm(struct nfs_argop4 *op,
 
 	if (rc != NFS4_OK && rc != NFS4ERR_REPLAY) {
 		res_OPEN_CONFIRM4->status = rc;
+		nfs4_save_stateid_error(data, &arg_OPEN_CONFIRM4->open_stateid,
+					arg_OPEN_CONFIRM4->seqid, op, resp,
+					tag);
 		return NFS_REQ_ERROR;
 	}
 
