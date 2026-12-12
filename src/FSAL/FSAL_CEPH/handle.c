@@ -938,6 +938,63 @@ static fsal_status_t ceph_fsal_unlink(
 	return fsalstat(ERR_FSAL_NO_ERROR, 0);
 }
 
+#ifdef USE_FSAL_CEPH_LL_DELEGATION
+/* Delegation returns queued for ceph_join_deleg(). Closing an Fh removes
+ * its entries, because libcephfs frees the Fh when it is closed.
+ */
+static pthread_mutex_t join_deleg_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t join_deleg_cond = PTHREAD_COND_INITIALIZER;
+static struct glist_head join_deleg_list = GLIST_HEAD_INIT(join_deleg_list);
+
+/**
+ * @brief Cancel the delegation returns queued for an Fh
+ *
+ * Closing an Fh drops its delegation, so a queued ceph_join_deleg() has
+ * nothing left to do, and it must not use the Fh after it is freed. If
+ * ceph_join_deleg() is using the Fh right now, wait for it to finish.
+ *
+ * @param[in] fh  The Fh about to be closed
+ */
+static void ceph_cancel_join_deleg(Fh *fh)
+{
+	struct glist_head *glist, *glistn;
+	struct ceph_join_deleg_arg *arg;
+
+	PTHREAD_MUTEX_lock(&join_deleg_mutex);
+again:
+	glist_for_each_safe(glist, glistn, &join_deleg_list) {
+		arg = glist_entry(glist, struct ceph_join_deleg_arg, list);
+
+		if (arg->fh != fh)
+			continue;
+
+		if (arg->running) {
+			PTHREAD_COND_wait(&join_deleg_cond, &join_deleg_mutex);
+			goto again;
+		}
+
+		glist_del(&arg->list);
+	}
+	PTHREAD_MUTEX_unlock(&join_deleg_mutex);
+}
+#endif
+
+/**
+ * @brief Close a Ceph Fh
+ *
+ * @param[in] cmount  The Ceph mount
+ * @param[in] fh      The Fh to close
+ *
+ * @return The result of ceph_ll_close().
+ */
+static int ceph_close_fh(struct ceph_mount_info *cmount, Fh *fh)
+{
+#ifdef USE_FSAL_CEPH_LL_DELEGATION
+	ceph_cancel_join_deleg(fh);
+#endif
+	return ceph_ll_close(cmount, fh);
+}
+
 static fsal_status_t ceph_close_my_fd(struct ceph_fd *my_fd)
 {
 	fsal_status_t status = fsalstat(ERR_FSAL_NO_ERROR, 0);
@@ -945,7 +1002,7 @@ static fsal_status_t ceph_close_my_fd(struct ceph_fd *my_fd)
 		container_of(op_ctx->fsal_export, struct ceph_export, export);
 
 	if (my_fd->fd != NULL && my_fd->fsal_fd.openflags != FSAL_O_CLOSED) {
-		int rc = ceph_ll_close(export->cmount, my_fd->fd);
+		int rc = ceph_close_fh(export->cmount, my_fd->fd);
 
 		if (rc < 0) {
 			/*
@@ -1011,7 +1068,7 @@ static fsal_status_t ceph_reopen_func(struct fsal_obj_handle *obj_hdl,
 			/* File was previously open, close old fd */
 			LogFullDebug(COMPONENT_FSAL, "close failed with %s",
 				     strerror(-rc));
-			rc = ceph_ll_close(export->cmount, my_fd->fd);
+			rc = ceph_close_fh(export->cmount, my_fd->fd);
 
 			if (rc < 0) {
 				LogFullDebug(COMPONENT_FSAL,
@@ -2698,9 +2755,27 @@ exit:
 void ceph_join_deleg(struct fridgethr_context *ctx)
 {
 	struct ceph_join_deleg_arg *arg = ctx->arg;
+	bool queued;
 
-	ceph_ll_delegation(arg->cmount, arg->fh, CEPH_DELEGATION_NONE,
-			   ceph_deleg_cb, arg->priv);
+	/* If the Fh was closed since the callback, it is gone and so is its
+	 * delegation.
+	 */
+	PTHREAD_MUTEX_lock(&join_deleg_mutex);
+	queued = !glist_null(&arg->list);
+	if (queued)
+		arg->running = true;
+	PTHREAD_MUTEX_unlock(&join_deleg_mutex);
+
+	if (queued) {
+		ceph_ll_delegation(arg->cmount, arg->fh, CEPH_DELEGATION_NONE,
+				   ceph_deleg_cb, arg->priv);
+
+		PTHREAD_MUTEX_lock(&join_deleg_mutex);
+		glist_del(&arg->list);
+		arg->running = false;
+		PTHREAD_COND_broadcast(&join_deleg_cond);
+		PTHREAD_MUTEX_unlock(&join_deleg_mutex);
+	}
 
 	/* Release the export reference taken in the callback */
 	put_gsh_export(arg->exp);
@@ -2761,6 +2836,10 @@ void ceph_deleg_cb(Fh *fh, void *vhdl)
 			/* Thread takes ownership of ref */
 			arg->exp = exp;
 
+			PTHREAD_MUTEX_lock(&join_deleg_mutex);
+			glist_add_tail(&join_deleg_list, &arg->list);
+			PTHREAD_MUTEX_unlock(&join_deleg_mutex);
+
 			/* Submit to fridge to avoid synchronous lock
 			 * recursion.
 			 */
@@ -2771,6 +2850,10 @@ void ceph_deleg_cb(Fh *fh, void *vhdl)
 
 			LogCrit(COMPONENT_FSAL,
 				"Failed to submit async join deleg: %d", rc);
+
+			PTHREAD_MUTEX_lock(&join_deleg_mutex);
+			glist_del(&arg->list);
+			PTHREAD_MUTEX_unlock(&join_deleg_mutex);
 			gsh_free(arg, MEM_COMP_FSAL);
 		}
 

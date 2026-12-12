@@ -181,6 +181,10 @@ struct ceph_join_deleg_arg {
 	Fh *fh;
 	void *priv;
 	struct gsh_export *exp;
+	/** On the list of queued joins until it runs or the Fh is closed */
+	struct glist_head list;
+	/** ceph_join_deleg() is using fh */
+	bool running;
 };
 
 /**
