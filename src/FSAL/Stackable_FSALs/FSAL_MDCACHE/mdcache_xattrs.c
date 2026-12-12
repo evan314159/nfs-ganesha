@@ -301,6 +301,11 @@ fsal_status_t mdcache_setxattrs(struct fsal_obj_handle *obj_hdl,
 	subcall(status = handle->sub_handle->obj_ops->setxattrs(
 			handle->sub_handle, option, name, value));
 
+	/* The change attribute and ctime changed, so refresh them */
+	if (!FSAL_IS_ERROR(status))
+		atomic_clear_uint32_t_bits(&handle->mde_flags,
+					   MDCACHE_TRUST_ATTRS);
+
 	return status;
 }
 
@@ -323,6 +328,11 @@ fsal_status_t mdcache_removexattrs(struct fsal_obj_handle *obj_hdl,
 
 	subcall(status = handle->sub_handle->obj_ops->removexattrs(
 			handle->sub_handle, name));
+
+	/* The change attribute and ctime changed, so refresh them */
+	if (!FSAL_IS_ERROR(status))
+		atomic_clear_uint32_t_bits(&handle->mde_flags,
+					   MDCACHE_TRUST_ATTRS);
 
 	return status;
 }
