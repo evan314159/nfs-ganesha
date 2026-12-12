@@ -650,11 +650,6 @@ check_seqid:
 		op_ctx->fsal_export->exp_ops.fs_supports(op_ctx->fsal_export,
 							 fso_grace_method);
 
-	/* Do grace period checking (use resp_owner below since a new
-	 * lock request with a new lock owner doesn't have a lock owner
-	 * yet, but does have an open owner - resp_owner is always one or
-	 * the other and non-NULL at this point - so makes for a better log).
-	 */
 	if (!lock_reclaim_order_ok(data, clientid, arg_LOCK4->reclaim)) {
 		LogLock(COMPONENT_NFS_V4_LOCK, NIV_DEBUG,
 			arg_LOCK4->reclaim
@@ -666,6 +661,11 @@ check_seqid:
 		goto out;
 	}
 
+	/* Do grace period checking (use resp_owner below since a new
+	 * lock request with a new lock owner doesn't have a lock owner
+	 * yet, but does have an open owner - resp_owner is always one or
+	 * the other and non-NULL at this point - so makes for a better log).
+	 */
 	if (!fsal_grace) {
 		if (arg_LOCK4->reclaim) {
 			if (!clientid->cid_allow_reclaim) {
