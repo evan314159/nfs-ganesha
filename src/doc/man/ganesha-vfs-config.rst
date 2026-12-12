@@ -94,8 +94,10 @@ macOS_quirk_named_attr_deleg: see
     network or cluster file system are not seen. File systems that refuse
     fanotify marks reporting file handles, such as btrfs subvolumes before
     Linux 6.8, are not watched, and Ganesha logs that once for each file
-    system. Delegations are not recalled, so a client holding a delegation
-    keeps using its own cache (RFC 8881 10.3.1).
+    system. A change made on this machine that conflicts with a client's
+    delegation recalls it through the kernel, whether or not this option is
+    set, and waits until the client returns it (see DELEGATIONS below). So a
+    delegation doesn't depend on fanotify seeing the change (RFC 8881 10.3.1).
 
     It needs Linux 5.13 or later, and no capability beyond those Ganesha
     already needs. In a container, check the runtime's default seccomp
