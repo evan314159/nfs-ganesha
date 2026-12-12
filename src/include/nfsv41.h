@@ -2021,10 +2021,13 @@ typedef struct {
 	char *gsshandle4_t_val;
 } gsshandle4_t;
 
+#ifndef _HAVE_GSSAPI
+/* auth_gss.h, which defines this, is only included with GSSAPI */
+typedef uint32_t rpc_gss_svc_t;
+#endif
+
 struct gss_cb_handles4 {
-#ifdef _HAVE_GSSAPI
 	rpc_gss_svc_t gcbp_service;
-#endif /* _HAVE_GSSAPI */
 	gsshandle4_t gcbp_handle_from_server;
 	gsshandle4_t gcbp_handle_from_client;
 };
@@ -6745,6 +6748,13 @@ static inline bool xdr_SECINFO4args(XDR *xdrs, SECINFO4args *objp)
 	return true;
 }
 
+#ifndef _HAVE_GSSAPI
+static inline bool xdr_rpc_gss_svc_t(XDR *xdrs, rpc_gss_svc_t *objp)
+{
+	return inline_xdr_u_int32_t(xdrs, objp);
+}
+#endif
+
 #ifdef _HAVE_GSSAPI
 static inline bool xdr_rpc_gss_svc_t(XDR *xdrs, rpc_gss_svc_t *objp)
 {
@@ -6974,7 +6984,6 @@ static inline bool xdr_gsshandle4_t(XDR *xdrs, gsshandle4_t *objp)
 	return true;
 }
 
-#ifdef _HAVE_GSSAPI
 static inline bool xdr_gss_cb_handles4(XDR *xdrs, gss_cb_handles4 *objp)
 {
 	if (!xdr_rpc_gss_svc_t(xdrs, &objp->gcbp_service))
@@ -6985,7 +6994,6 @@ static inline bool xdr_gss_cb_handles4(XDR *xdrs, gss_cb_handles4 *objp)
 		return false;
 	return true;
 }
-#endif /* _HAVE_GSSAPI */
 
 static inline bool xdr_callback_sec_parms4(XDR *xdrs, callback_sec_parms4 *objp)
 {
@@ -6999,14 +7007,12 @@ static inline bool xdr_callback_sec_parms4(XDR *xdrs, callback_sec_parms4 *objp)
 			    xdrs, &objp->callback_sec_parms4_u.cbsp_sys_cred))
 			return false;
 		break;
-#ifdef _HAVE_GSSAPI
 	case RPCSEC_GSS:
 		if (!xdr_gss_cb_handles4(
 			    xdrs,
 			    &objp->callback_sec_parms4_u.cbsp_gss_handles))
 			return false;
 		break;
-#endif /* _HAVE_GSSAPI */
 	default:
 		return false;
 	}
