@@ -42,6 +42,17 @@ FLEX_TARGET(
 
 ADD_FLEX_BISON_DEPENDENCY(ConfigScanner ConfigParser)
 
+# The parser Bison generates counts syntax errors in yynerrs but never
+# reads the count, and GCC 16 warns about that. The warning is in
+# generated code, so turn it off for that file only.
+include(CheckCCompilerFlag)
+check_c_compiler_flag(-Wunused-but-set-variable
+  HAVE_WUNUSED_BUT_SET_VARIABLE)
+if(HAVE_WUNUSED_BUT_SET_VARIABLE)
+  set_source_files_properties(${BISON_ConfigParser_OUTPUTS}
+    PROPERTIES COMPILE_OPTIONS -Wno-unused-but-set-variable)
+endif()
+
 include_directories(${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 
 ########### next target ###############
