@@ -2396,6 +2396,90 @@ exit:
 	return status;
 }
 
+/**
+ * @brief Allocate or deallocate space in a file
+ *
+ * ALLOCATE uses glfs_fallocate() and DEALLOCATE uses glfs_discard(), which
+ * punches a hole and keeps the file size.
+ *
+ * @param[in] obj_hdl  File on which to operate
+ * @param[in] state    state_t to use for this operation
+ * @param[in] offset   offset at which to begin the (de)allocation
+ * @param[in] length   length of the range to (de)allocate
+ * @param[in] allocate Should space be allocated or deallocated?
+ *
+ * @return FSAL status.
+ */
+
+static fsal_status_t glusterfs_fallocate(struct fsal_obj_handle *obj_hdl,
+					 struct state_t *state, uint64_t offset,
+					 uint64_t length, bool allocate)
+{
+	int retval;
+	fsal_status_t status, status2;
+	struct glusterfs_fd *my_fd;
+	struct glusterfs_fd temp_fd = GLUSTERFS_FD_INIT;
+	struct fsal_fd *out_fd;
+	struct glusterfs_export *glfs_export =
+		container_of(op_ctx->fsal_export, struct glusterfs_export,
+			     export);
+	struct glusterfs_handle *myself;
+
+	myself = container_of(obj_hdl, struct glusterfs_handle, handle);
+
+	/* Indicate a desire to start io and get a usable file descritor */
+	status = fsal_start_io(&out_fd, obj_hdl, &myself->globalfd.fsal_fd,
+			       &temp_fd.fsal_fd, state, FSAL_O_WRITE, false,
+			       NULL, false, &myself->share);
+
+	if (FSAL_IS_ERROR(status)) {
+		LogFullDebug(COMPONENT_FSAL,
+			     "fsal_start_io failed returning %s",
+			     fsal_err_txt(status));
+		goto exit;
+	}
+
+	my_fd = container_of(out_fd, struct glusterfs_fd, fsal_fd);
+
+	SET_GLUSTER_CREDS_OP_CTX(glfs_export);
+
+	if (allocate)
+		retval = glfs_fallocate(my_fd->glfd, 0, offset, length);
+	else
+		retval = glfs_discard(my_fd->glfd, offset, length);
+
+	if (retval == -1) {
+		retval = errno;
+		LogFullDebug(COMPONENT_FSAL, "%s returned %s (%d)",
+			     allocate ? "glfs_fallocate" : "glfs_discard",
+			     strerror(retval), retval);
+		status = fsalstat(posix2fsal_error(retval), retval);
+	}
+
+	/* restore credentials */
+	RESET_GLUSTER_CREDS(glfs_export);
+
+	status2 = fsal_complete_io(obj_hdl, out_fd);
+
+	LogFullDebug(COMPONENT_FSAL, "fsal_complete_io returned %s",
+		     fsal_err_txt(status2));
+
+	if (state == NULL) {
+		/* We did I/O without a state so we need to release the temp
+		 * share reservation acquired.
+		 */
+
+		/* Release the share reservation now by updating the counters.
+		 */
+		update_share_counters_locked(obj_hdl, &myself->share,
+					     FSAL_O_WRITE, FSAL_O_CLOSED);
+	}
+
+exit:
+
+	return status;
+}
+
 /* commit2
  */
 
@@ -3518,6 +3602,7 @@ void handle_ops_init(struct fsal_obj_ops *ops)
 	ops->read2 = glusterfs_read2;
 	ops->write2 = glusterfs_write2;
 	ops->commit2 = glusterfs_commit2;
+	ops->fallocate = glusterfs_fallocate;
 	ops->lock_op2 = glusterfs_lock_op2;
 	ops->setattr2 = glusterfs_setattr2;
 	ops->close2 = glusterfs_close2;
