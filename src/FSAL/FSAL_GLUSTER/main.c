@@ -60,6 +60,7 @@ struct glusterfs_fsal_module
 					.lock_support = true,
 					.lock_support_async_block = false,
 					.named_attr = true,
+					.xattr_support = true,
 					.unique_handles = true,
 					.acl_support = FSAL_ACLSUPPORT_ALLOW |
 						       FSAL_ACLSUPPORT_DENY,

@@ -27,6 +27,7 @@
 #include <sys/sysmacros.h> /* for makedev(3) */
 #endif
 #include <fcntl.h>
+#include "os/xattr.h"
 #include "fsal.h"
 #include "gluster_internal.h"
 #include "FSAL/fsal_commonlib.h"
@@ -3149,6 +3150,41 @@ static fsal_status_t glusterfs_close2(struct fsal_obj_handle *obj_hdl,
 	return close_fsal_fd(obj_hdl, &my_fd->fsal_fd, false);
 }
 
+/**
+ * @brief Add the user. namespace to an RFC 8276 xattr name
+ *
+ * The NFS client only deals with user.* xattrs, but doesn't send the
+ * namespace on the wire. We have to add it in here.
+ *
+ * @param[out] name    Buffer for the full name
+ * @param[in]  size    Size of the buffer
+ * @param[in]  xa_name Name from the client
+ *
+ * @return 0, or ENAMETOOLONG.
+ */
+static int glusterfs_xattr_name(char *name, size_t size, xattrkey4 *xa_name)
+{
+	int rc = snprintf(name, size, "user.%.*s", xa_name->utf8string_len,
+			  xa_name->utf8string_val);
+
+	return rc >= size ? ENAMETOOLONG : 0;
+}
+
+/**
+ * @brief Convert an errno from an xattr call to an FSAL status
+ */
+static fsal_status_t glusterfs_xattr_error(int errsv)
+{
+	switch (errsv) {
+	case ENODATA:
+		return fsalstat(ERR_FSAL_NOXATTR, 0);
+	case ERANGE:
+		return fsalstat(ERR_FSAL_XATTR2BIG, 0);
+	default:
+		return fsalstat(posix2fsal_error(errsv), errsv);
+	}
+}
+
 /*
  * getxattrs
  */
@@ -3157,44 +3193,33 @@ static fsal_status_t getxattrs(struct fsal_obj_handle *obj_hdl,
 {
 	int rc = 0;
 	int errsv = 0;
-	fsal_status_t status;
+	char name[sizeof("user.") + NAME_MAX];
 	struct glusterfs_export *export = container_of(op_ctx->fsal_export,
 						       struct glusterfs_export,
 						       export);
 	struct glusterfs_handle *glhandle =
 		container_of(obj_hdl, struct glusterfs_handle, handle);
 
-	rc = glfs_h_getxattrs(export->gl_fs->fs, glhandle->glhandle,
-			      xa_name->utf8string_val, xa_value->utf8string_val,
+	errsv = glusterfs_xattr_name(name, sizeof(name), xa_name);
+	if (errsv)
+		return fsalstat(posix2fsal_error(errsv), errsv);
+
+	rc = glfs_h_getxattrs(export->gl_fs->fs, glhandle->glhandle, name,
+			      xa_value->utf8string_val,
 			      xa_value->utf8string_len);
 
 	if (rc < 0) {
 		errsv = errno;
 		LogDebug(COMPONENT_FSAL, "GETXATTRS returned rc %d errsv %d",
 			 rc, errsv);
-
-		if (errsv == ERANGE) {
-			status = fsalstat(ERR_FSAL_TOOSMALL, 0);
-			goto out;
-		}
-		if (errsv == ENODATA) {
-			status = fsalstat(ERR_FSAL_NOENT, 0);
-			goto out;
-		}
-		status = fsalstat(posix2fsal_error(errsv), errsv);
-		goto out;
+		return glusterfs_xattr_error(errsv);
 	}
 
-	/* Make sure utf8string is null terminated */
-	xa_value->utf8string_val[xa_value->utf8string_len] = '\0';
+	xa_value->utf8string_len = rc;
 
-	LogDebug(COMPONENT_FSAL, "GETXATTRS returned value %s length %d rc %d",
-		 xa_value->utf8string_val, xa_value->utf8string_len, rc);
+	LogDebug(COMPONENT_FSAL, "GETXATTRS %s length %d", name, rc);
 
-	status = fsalstat(ERR_FSAL_NO_ERROR, 0);
-
-out:
-	return status;
+	return fsalstat(ERR_FSAL_NO_ERROR, 0);
 }
 
 /*
@@ -3207,29 +3232,44 @@ static fsal_status_t setxattrs(struct fsal_obj_handle *obj_hdl,
 {
 	int rc = 0;
 	int errsv = 0;
-	fsal_status_t status = { 0, 0 };
+	int flags;
+	char name[sizeof("user.") + NAME_MAX];
 	struct glusterfs_export *export = container_of(op_ctx->fsal_export,
 						       struct glusterfs_export,
 						       export);
 	struct glusterfs_handle *glhandle =
 		container_of(obj_hdl, struct glusterfs_handle, handle);
 
-	/* @todo: ensure that the options/type is correct */
-	rc = glfs_h_setxattrs(export->gl_fs->fs, glhandle->glhandle,
-			      xa_name->utf8string_val, xa_value->utf8string_val,
-			      xa_value->utf8string_len, option - 1);
+	errsv = glusterfs_xattr_name(name, sizeof(name), xa_name);
+	if (errsv)
+		return fsalstat(posix2fsal_error(errsv), errsv);
+
+	switch (option) {
+	case SETXATTR4_EITHER:
+		flags = 0;
+		break;
+	case SETXATTR4_CREATE:
+		flags = XATTR_CREATE;
+		break;
+	case SETXATTR4_REPLACE:
+		flags = XATTR_REPLACE;
+		break;
+	default:
+		return fsalstat(ERR_FSAL_INVAL, 0);
+	}
+
+	rc = glfs_h_setxattrs(export->gl_fs->fs, glhandle->glhandle, name,
+			      xa_value->utf8string_val,
+			      xa_value->utf8string_len, flags);
 
 	if (rc < 0) {
 		errsv = errno;
 		LogDebug(COMPONENT_FSAL, "SETXATTRS returned rc %d errsv %d",
 			 rc, errsv);
-		status = fsalstat(posix2fsal_error(errsv), errsv);
-		goto out;
+		return glusterfs_xattr_error(errsv);
 	}
-	status = fsalstat(ERR_FSAL_NO_ERROR, 0);
 
-out:
-	return status;
+	return fsalstat(ERR_FSAL_NO_ERROR, 0);
 }
 
 /*
@@ -3241,26 +3281,27 @@ static fsal_status_t removexattrs(struct fsal_obj_handle *obj_hdl,
 {
 	int rc = 0;
 	int errsv = 0;
-	fsal_status_t status = { 0, 0 };
+	char name[sizeof("user.") + NAME_MAX];
 	struct glusterfs_export *export = container_of(op_ctx->fsal_export,
 						       struct glusterfs_export,
 						       export);
 	struct glusterfs_handle *glhandle =
 		container_of(obj_hdl, struct glusterfs_handle, handle);
 
-	rc = glfs_h_removexattrs(export->gl_fs->fs, glhandle->glhandle,
-				 xa_name->utf8string_val);
+	errsv = glusterfs_xattr_name(name, sizeof(name), xa_name);
+	if (errsv)
+		return fsalstat(posix2fsal_error(errsv), errsv);
+
+	rc = glfs_h_removexattrs(export->gl_fs->fs, glhandle->glhandle, name);
+
 	if (rc < 0) {
 		errsv = errno;
 		LogDebug(COMPONENT_FSAL, "REMOVEXATTRS returned rc %d errsv %d",
 			 rc, errsv);
-		status = fsalstat(posix2fsal_error(errsv), errsv);
-		goto out;
+		return glusterfs_xattr_error(errsv);
 	}
-	status = fsalstat(ERR_FSAL_NO_ERROR, 0);
 
-out:
-	return status;
+	return fsalstat(ERR_FSAL_NO_ERROR, 0);
 }
 
 /*
@@ -3273,105 +3314,42 @@ static fsal_status_t listxattrs(struct fsal_obj_handle *obj_hdl,
 {
 	int rc = 0;
 	int errsv = 0;
-	int entryCount = 0;
-	char *name, *next, *end, *val, *valstart;
 	char *buf = NULL;
-	component4 *entry = lr_names->xl4_entries;
-	fsal_status_t status = { 0, 0 };
+	fsal_status_t status;
 	struct glusterfs_export *export = container_of(op_ctx->fsal_export,
 						       struct glusterfs_export,
 						       export);
 	struct glusterfs_handle *glhandle =
 		container_of(obj_hdl, struct glusterfs_handle, handle);
 
-	val = (char *)entry + la_maxcount;
-	valstart = val;
-
-#define MAXCOUNT (1024 * 64)
-	buf = gsh_malloc(MAXCOUNT, MEM_COMP_FSAL);
-
-	/* Log Message */
 	LogFullDebug(COMPONENT_FSAL, "in cookie %llu length %d",
-		     (unsigned long long)la_cookie, la_maxcount);
+		     (unsigned long long)*la_cookie, la_maxcount);
 
-	rc = glfs_h_getxattrs(export->gl_fs->fs, glhandle->glhandle, NULL, &buf,
-			      MAXCOUNT);
+	/* Ask for the size of the list, then get it */
+	rc = glfs_h_getxattrs(export->gl_fs->fs, glhandle->glhandle, NULL, NULL,
+			      0);
+	if (rc > 0) {
+		buf = gsh_malloc(rc, MEM_COMP_FSAL);
+		rc = glfs_h_getxattrs(export->gl_fs->fs, glhandle->glhandle,
+				      NULL, buf, rc);
+	}
 
 	if (rc < 0) {
 		errsv = errno;
 		LogDebug(COMPONENT_FSAL, "LISTXATTRS returned rc %d errsv %d",
 			 rc, errsv);
-		if (errsv == ERANGE) {
-			status = fsalstat(ERR_FSAL_TOOSMALL, 0);
-			goto out;
-		}
-		status = fsalstat(posix2fsal_error(errsv), errsv);
+		if (errsv == ERANGE)
+			status = fsalstat(ERR_FSAL_SERVERFAULT, 0);
+		else
+			status = fsalstat(posix2fsal_error(errsv), errsv);
 		goto out;
 	}
 
-	name = buf;
-	end = buf + rc;
-	entry->utf8string_len = 0;
-	entry->utf8string_val = NULL;
-
-	while (name < end) {
-		next = strchr(name, '\0');
-		next += 1;
-
-		LogDebug(COMPONENT_FSAL, "name %s at offset %td", name,
-			 (next - name));
-
-		if (entryCount >= *la_cookie) {
-			if ((((char *)entry - (char *)lr_names->xl4_entries) +
-				     sizeof(component4) >
-			     la_maxcount) ||
-			    ((val - valstart) + (next - name) > la_maxcount)) {
-				gsh_free(buf, MEM_COMP_FSAL);
-				*lr_eof = false;
-
-				lr_names->xl4_count = entryCount - *la_cookie;
-				*la_cookie += entryCount;
-				LogFullDebug(COMPONENT_FSAL,
-					     "out1 cookie %llu off %td eof %d",
-					     (unsigned long long)*la_cookie,
-					     (next - name), *lr_eof);
-
-				if (lr_names->xl4_count == 0) {
-					status = fsalstat(ERR_FSAL_TOOSMALL, 0);
-					goto out;
-				}
-				status = fsalstat(ERR_FSAL_NO_ERROR, 0);
-				goto out;
-			}
-			entry->utf8string_len = next - name;
-			entry->utf8string_val = val;
-			memcpy(entry->utf8string_val, name,
-			       entry->utf8string_len);
-			entry->utf8string_val[entry->utf8string_len] = '\0';
-
-			LogFullDebug(
-				COMPONENT_FSAL,
-				"entry %d val %p at %p len %d at %p name %s",
-				entryCount, val, entry, entry->utf8string_len,
-				entry->utf8string_val, entry->utf8string_val);
-
-			val += entry->utf8string_len;
-			entry += 1;
-		}
-		name = next;
-		entryCount += 1;
-	}
-	lr_names->xl4_count = entryCount - *la_cookie;
-	*la_cookie = 0;
-	*lr_eof = true;
-	gsh_free(buf, MEM_COMP_FSAL);
-
-	LogFullDebug(COMPONENT_FSAL, "out2 cookie %llu eof %d",
-		     (unsigned long long)*la_cookie, *lr_eof);
-
-	status = fsalstat(ERR_FSAL_NO_ERROR, 0);
-
+	/* Only the user. namespace is listed, without its prefix */
+	status = fsal_listxattr_helper(buf ? buf : "", rc, la_maxcount,
+				       la_cookie, lr_eof, lr_names);
 out:
+	gsh_free(buf, MEM_COMP_FSAL);
 	return status;
 }
 
