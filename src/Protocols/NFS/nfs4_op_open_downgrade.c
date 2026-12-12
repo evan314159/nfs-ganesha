@@ -104,6 +104,10 @@ enum nfs_req_result nfs4_op_open_downgrade(struct nfs_argop4 *op,
 		LogDebug(
 			COMPONENT_STATE,
 			"OPEN_DOWNGRADE failed nfs4_check_stateid_acquire_state_lock");
+		nfs4_save_stateid_error(data,
+					&arg_OPEN_DOWNGRADE4->open_stateid,
+					arg_OPEN_DOWNGRADE4->seqid, op, resp,
+					tag);
 		return NFS_REQ_ERROR;
 	}
 

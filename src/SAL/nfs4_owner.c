@@ -577,8 +577,7 @@ nfsstat4 Process_nfs4_conflict(LOCK4denied *denied, state_owner_t *holder,
 
 	if (holder != NULL && holder->so_owner_len != 0) {
 		denied->owner.owner.owner_val =
-			gsh_malloc(holder->so_owner_len,
-				   MEM_COMP_STATE);
+			gsh_malloc(holder->so_owner_len, MEM_COMP_STATE);
 
 		denied->owner.owner.owner_len = holder->so_owner_len;
 
@@ -616,8 +615,7 @@ out:
 void Release_nfs4_denied(LOCK4denied *denied)
 {
 	if (denied->owner.owner.owner_val != unknown_owner.so_owner_val) {
-		gsh_free(denied->owner.owner.owner_val,
-			 MEM_COMP_STATE);
+		gsh_free(denied->owner.owner.owner_val, MEM_COMP_STATE);
 		denied->owner.owner.owner_val = NULL;
 	}
 }
@@ -703,6 +701,75 @@ void Copy_nfs4_state_req(state_owner_t *owner, seqid4 seqid, nfs_argop4 *args,
 
 	/* Store new seqid */
 	owner->so_owner.so_nfs4_owner.so_seqid = seqid;
+}
+
+/**
+ * @brief Save the response of an NFSv4.0 request that failed its stateid
+ *        check
+ *
+ * RFC 7530 section 9.1.7 says the client "MUST advance the sequence
+ * number for the CLOSE, LOCK, LOCKU, OPEN, OPEN_CONFIRM, and
+ * OPEN_DOWNGRADE operations. This is true even in the event that the
+ * previous operation that used the sequence number received an error",
+ * except for NFS4ERR_STALE_CLIENTID, NFS4ERR_STALE_STATEID,
+ * NFS4ERR_BAD_STATEID, NFS4ERR_BAD_SEQID, NFS4ERR_BADXDR,
+ * NFS4ERR_RESOURCE, NFS4ERR_NOFILEHANDLE and NFS4ERR_MOVED. When the
+ * stateid check fails with another error, such as NFS4ERR_OLD_STATEID,
+ * the operation has no owner reference, so find the owner from the
+ * stateid and save the response there. A resend then gets the saved
+ * response, and the next request uses seqid + 1.
+ *
+ * @param[in] data    Compound request's data
+ * @param[in] stateid The stateid that failed the check
+ * @param[in] seqid   Seqid of the request
+ * @param[in] args    Arguments of the operation
+ * @param[in] resp    Response of the operation, with its status set
+ * @param[in] tag     Arbitrary string for logging/debugging
+ */
+void nfs4_save_stateid_error(compound_data_t *data, stateid4 *stateid,
+			     seqid4 seqid, nfs_argop4 *args, nfs_resop4 *resp,
+			     const char *tag)
+{
+	state_t *state;
+	state_owner_t *owner;
+
+	if (data->minorversion != 0)
+		return;
+
+	/* All NFS4 responses have the status in the same place */
+	switch (resp->nfs_resop4_u.oplock.status) {
+	case NFS4_OK:
+	case NFS4ERR_REPLAY:
+	case NFS4ERR_STALE_CLIENTID:
+	case NFS4ERR_STALE_STATEID:
+	case NFS4ERR_BAD_STATEID:
+	case NFS4ERR_BAD_SEQID:
+	case NFS4ERR_BADXDR:
+	case NFS4ERR_RESOURCE:
+	case NFS4ERR_NOFILEHANDLE:
+	case NFS4ERR_MOVED:
+		return;
+	default:
+		break;
+	}
+
+	state = nfs4_State_Get_Pointer(stateid->other);
+	if (state == NULL)
+		return;
+
+	owner = get_state_owner_ref(state);
+	dec_state_t_ref(state);
+	if (owner == NULL)
+		return;
+
+	/* Only a request with the next seqid gets past the seqid check */
+	PTHREAD_MUTEX_lock(&owner->so_mutex);
+	if (seqid == owner->so_owner.so_nfs4_owner.so_seqid + 1)
+		Copy_nfs4_state_req(owner, seqid, args, data->current_obj, resp,
+				    tag);
+	PTHREAD_MUTEX_unlock(&owner->so_mutex);
+
+	dec_state_owner_ref(owner);
 }
 
 /**

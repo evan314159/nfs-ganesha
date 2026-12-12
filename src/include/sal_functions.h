@@ -603,6 +603,9 @@ void Copy_nfs4_denied(LOCK4denied *denied_dst, LOCK4denied *denied_src);
 void Copy_nfs4_state_req(state_owner_t *owner, seqid4 seqid, nfs_argop4 *args,
 			 struct fsal_obj_handle *obj, nfs_resop4 *resp,
 			 const char *tag);
+void nfs4_save_stateid_error(compound_data_t *data, stateid4 *stateid,
+			     seqid4 seqid, nfs_argop4 *args, nfs_resop4 *resp,
+			     const char *tag);
 
 bool Check_nfs4_seqid_locked(state_owner_t *owner, seqid4 seqid,
 			     nfs_argop4 *args, struct fsal_obj_handle *obj,

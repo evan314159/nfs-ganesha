@@ -142,6 +142,8 @@ enum nfs_req_result nfs4_op_locku(struct nfs_argop4 *op, compound_data_t *data,
 
 	if (nfs_status != NFS4_OK && nfs_status != NFS4ERR_REPLAY) {
 		res_LOCKU4->status = nfs_status;
+		nfs4_save_stateid_error(data, &arg_LOCKU4->lock_stateid,
+					arg_LOCKU4->seqid, op, resp, locku_tag);
 		return NFS_REQ_ERROR;
 	}
 
