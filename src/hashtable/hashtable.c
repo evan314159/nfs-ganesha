@@ -339,12 +339,12 @@ struct hash_table *hashtable_init(struct hash_param *hparam)
 	uint32_t index = 0;
 	/* Hash partition */
 	struct hash_partition *partition = NULL;
-	/* The number of fully initialized partitions */
-	uint32_t completed = 0;
 
-	ht = gsh_calloc(1, sizeof(struct hash_table) +
-			   (sizeof(struct hash_partition) *
-			    hparam->index_size), MEM_COMP_HASHTABLE);
+	ht = gsh_calloc(1,
+			sizeof(struct hash_table) +
+				(sizeof(struct hash_partition) *
+				 hparam->index_size),
+			MEM_COMP_HASHTABLE);
 
 	/* Fixup entry size */
 	if (hparam->flags & HT_FLAG_CACHE) {
@@ -365,8 +365,6 @@ struct hash_table *hashtable_init(struct hash_param *hparam)
 		if (hparam->flags & HT_FLAG_CACHE)
 			partition->cache = gsh_calloc(1, cache_page_size(ht),
 						      MEM_COMP_HASHTABLE);
-
-		completed++;
 	}
 
 	return ht;
@@ -691,8 +689,8 @@ hash_error_t hashtable_setlatched(struct hash_table *ht,
 	RBT_FIND(&ht->partitions[latch->index].rbt, locator, latch->rbt_hash);
 
 	mutator = gsh_calloc(1, sizeof(rbt_node_t), MEM_COMP_HASHTABLE);
-	descriptors = gsh_calloc(1, sizeof(struct hash_data),
-				 MEM_COMP_HASHTABLE);
+	descriptors =
+		gsh_calloc(1, sizeof(struct hash_data), MEM_COMP_HASHTABLE);
 
 	RBT_OPAQ(mutator) = descriptors;
 	RBT_VALUE(mutator) = latch->rbt_hash;
