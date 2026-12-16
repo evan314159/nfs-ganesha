@@ -139,6 +139,20 @@ macOS_quirk_named_attr_deleg(bool, default false)
     a file's first named attribute recalls the client's delegation on the
     file, so it fetches them again. Only FSAL_VFS and FSAL_XFS use this.
 
+macOS_quirk_hide_fs_boundaries(bool, default false)
+    Works around a macOS bug: macOS mirror-mounts every file system boundary
+    (change of fsid) it sees inside an export, and then the kernel can
+    panic. When set, the client sees the whole export as one file system:
+    every object has the fsid of the export root, and mounted_on_fileid is
+    the fileid, except for the export root. Because file systems reuse
+    inode numbers, objects on a file system other than the one holding the
+    export root get the fileid ((tag << 48) | inode number), where the
+    15-bit tag comes from a hash of the file system's mount path relative
+    to the export path. So turning this on changes the fileids of those
+    objects. An object whose inode number does not fit in 48 bits gets an
+    error instead of a fileid. homogeneous is reported false. Only for
+    local file systems (such as VFS); NFSv3 is unchanged.
+
 The macOS quirks are not standard NFS behaviour. They exist only if Ganesha
 is built with the CMake option USE_MACOS_QUIRKS, which is off by default,
 and can only be set in CLIENT blocks. By default they apply only to macOS

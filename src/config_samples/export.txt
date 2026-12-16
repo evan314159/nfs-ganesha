@@ -209,7 +209,7 @@ EXPORT
 	#                        Clients by usage of HA PROXY protocol
 	#
 	# macOS_quirk_named_attr_NVERIFY, macOS_quirk_named_attr_truncate,
-	# macOS_quirk_mounted_on_fileid (false)
+	# macOS_quirk_mounted_on_fileid, macOS_quirk_hide_fs_boundaries (false)
 	#			macOS client workarounds. See
 	#			ganesha-export-config(8).
 	#

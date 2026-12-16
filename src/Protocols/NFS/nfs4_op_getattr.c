@@ -220,9 +220,14 @@ enum nfs_req_result nfs4_op_getattr(struct nfs_argop4 *op,
 
 			memset(&args, 0, sizeof(args));
 			args.attrs = &attrs;
+			args.fileid = data->current_obj->fileid;
 			args.fsid = data->current_obj->fsid;
 			get_mounted_on_fileid(data, &attrs,
 					      &args.mounted_on_fileid);
+#ifdef USE_MACOS_QUIRKS
+			(void)nfs4_macos_hide_fs_boundaries(&args,
+							    data->current_obj);
+#endif
 
 			if (nfs4_Fattr_Fill_Error(data, obj_attributes,
 						  NFS4ERR_MOVED,

@@ -2007,6 +2007,272 @@ account:
 	return retval;
 }
 
+#ifdef USE_MACOS_QUIRKS
+/*
+ * Fileid tags for macOS_quirk_hide_fs_boundaries
+ *
+ * With that quirk, a macOS client sees an export as one file system, so the
+ * fileids of objects on different file systems under the export must differ,
+ * but file systems reuse inode numbers (every ZFS dataset root is object 34).
+ * The fileids of objects not on the file system holding the export root get
+ * a 15-bit tag for their file system in bits 48-62 (see
+ * nfs4_macos_hide_fs_boundaries()).
+ *
+ * The tag must be the same every time Ganesha starts, or the client sees
+ * every file change. So it is a hash of the file system's mount path relative
+ * to the export path, probing for a free tag on a collision, and the tags are
+ * assigned in order of relative path, not in mount table order.
+ *
+ * @todo Remove once macOS is fixed.
+ */
+
+/* Tags are 15 bits: bit 63 of a fileid is left clear because FSAL_VFS uses it
+ * for the fileids of named attributes.
+ */
+#define FILEID_TAG_MAX 0x7FFF
+
+/**
+ * @brief Hash a path to a 15-bit fileid tag (FNV-1a, folded)
+ */
+static uint16_t fileid_tag_hash(const char *path)
+{
+	uint32_t hash = 2166136261U;
+
+	for (; *path != '\0'; path++) {
+		hash ^= (unsigned char)*path;
+		hash *= 16777619U;
+	}
+
+	return (uint16_t)(((hash >> 16) ^ hash) & FILEID_TAG_MAX);
+}
+
+/**
+ * @brief Get the path of a file system relative to the export path
+ *
+ * @param[in] fs       The file system, which an export of path has claimed
+ * @param[in] path     The export path
+ * @param[in] pathlen  Its length
+ *
+ * @return The relative path, or NULL if fs holds the export root.
+ */
+static const char *fileid_tag_rel_path(struct fsal_filesystem *fs,
+				       const char *path, size_t pathlen)
+{
+	/* The file systems an export claims are the one holding the export
+	 * root and file systems mounted below the export path. The one
+	 * holding the root is mounted on the export path or above it.
+	 */
+	if (fs->pathlen == 1 ||
+	    (fs->pathlen <= pathlen &&
+	     strncmp(fs->path, path, fs->pathlen) == 0 &&
+	     (path[fs->pathlen] == '/' || path[fs->pathlen] == '\0')))
+		return NULL;
+
+	/* An export of / has the whole mount path as relative path */
+	if (pathlen > 1 && fs->pathlen > pathlen &&
+	    strncmp(fs->path, path, pathlen) == 0)
+		return fs->path + pathlen;
+
+	return fs->path;
+}
+
+/**
+ * @brief Find a map of an export using a fileid tag
+ *
+ * @note Must hold fs_lock
+ */
+static struct fsal_filesystem_export_map *
+fileid_tag_user(struct fsal_export *exp, uint16_t tag)
+{
+	struct glist_head *glist;
+	struct fsal_filesystem_export_map *map;
+
+	glist_for_each(glist, &exp->filesystems) {
+		map = glist_entry(glist, struct fsal_filesystem_export_map,
+				  on_filesystems);
+
+		if (map->fileid_tag == tag)
+			return map;
+	}
+
+	return NULL;
+}
+
+struct fileid_tag_entry {
+	struct fsal_filesystem_export_map *map;
+	const char *rel_path;
+};
+
+static int fileid_tag_entry_cmp(const void *a, const void *b)
+{
+	const struct fileid_tag_entry *left = a;
+	const struct fileid_tag_entry *right = b;
+
+	return strcmp(left->rel_path, right->rel_path);
+}
+
+/**
+ * @brief Give a fileid tag to each file system of an export without one
+ *
+ * Tags already given are kept, so the fileids of file systems claimed later
+ * (crossing into a file system mounted after the export was created) do not
+ * change the fileids the client already has.
+ *
+ * @note Must hold fs_lock for write
+ *
+ * @param[in] exp   The FSAL export
+ * @param[in] path  The export path
+ */
+static void assign_fileid_tags(struct fsal_export *exp, const char *path)
+{
+	size_t pathlen = strlen(path);
+	struct glist_head *glist;
+	struct fsal_filesystem_export_map *map, *user;
+	struct fileid_tag_entry *entries;
+	const char *rel_path;
+	size_t count = 0, i;
+	uint16_t start, tag;
+
+	glist_for_each(glist, &exp->filesystems) {
+		map = glist_entry(glist, struct fsal_filesystem_export_map,
+				  on_filesystems);
+
+		if (map->fileid_tag == 0 &&
+		    fileid_tag_rel_path(map->fs, path, pathlen) != NULL)
+			count++;
+	}
+
+	if (count == 0)
+		return;
+
+	entries = gsh_calloc(count, sizeof(*entries), MEM_COMP_FSAL);
+	i = 0;
+
+	glist_for_each(glist, &exp->filesystems) {
+		map = glist_entry(glist, struct fsal_filesystem_export_map,
+				  on_filesystems);
+
+		if (map->fileid_tag != 0)
+			continue;
+
+		rel_path = fileid_tag_rel_path(map->fs, path, pathlen);
+
+		if (rel_path == NULL)
+			continue;
+
+		entries[i].map = map;
+		entries[i].rel_path = rel_path;
+		i++;
+	}
+
+	qsort(entries, count, sizeof(*entries), fileid_tag_entry_cmp);
+
+	for (i = 0; i < count; i++) {
+		map = entries[i].map;
+		start = fileid_tag_hash(entries[i].rel_path);
+
+		/* 0 is the file system holding the export root */
+		if (start == 0)
+			start = 1;
+
+		tag = start;
+		user = fileid_tag_user(exp, tag);
+
+		/* On a collision, take the next free tag */
+		while (fileid_tag_user(exp, tag) != NULL) {
+			tag = tag == FILEID_TAG_MAX ? 1 : tag + 1;
+
+			if (tag == start)
+				break;
+		}
+
+		if (fileid_tag_user(exp, tag) != NULL) {
+			/* Can't happen with fewer than 32767 file systems.
+			 * Leave the tag 0, which fails the fileids of this
+			 * file system.
+			 */
+			LogCrit(COMPONENT_FSAL,
+				"Export %s: no fileid tag left for file system %s",
+				path, map->fs->path);
+			continue;
+		}
+
+		if (user != NULL) {
+			LogWarn(COMPONENT_FSAL,
+				"Export %s: fileid tag of file system %s collides with file system %s, using tag 0x%04" PRIx16,
+				path, map->fs->path, user->fs->path, tag);
+		}
+
+		map->fileid_tag = tag;
+
+		LogDebug(COMPONENT_FSAL,
+			 "Export %s: file system %s has fileid tag 0x%04" PRIx16,
+			 path, map->fs->path, tag);
+	}
+
+	gsh_free(entries, MEM_COMP_FSAL);
+}
+
+#define FILEID_TAG_SHIFT 48
+
+/**
+ * @brief Put the fileid tag of a file system in a fileid
+ *
+ * For a file system other than the one holding the export root.
+ *
+ * @param[in]     export  The export
+ * @param[in]     fs      A file system the export has claimed
+ * @param[in,out] fileid  A fileid of an object on fs, tagged on success
+ *
+ * @return false if the fileid can't be tagged without colliding.
+ */
+bool fsal_fs_tag_fileid(struct gsh_export *export, struct fsal_filesystem *fs,
+			uint64_t *fileid)
+{
+	struct glist_head *glist;
+	struct fsal_filesystem_export_map *map;
+	uint16_t tag = 0;
+
+	PTHREAD_RWLOCK_rdlock(&fs_lock);
+
+	/* The maps belong to the export of the FSAL under MDCACHE, not to
+	 * op_ctx->fsal_export, so look for the gsh_export instead.
+	 */
+	glist_for_each(glist, &fs->exports) {
+		map = glist_entry(glist, struct fsal_filesystem_export_map,
+				  on_exports);
+
+		if (map->exp->owning_export == export) {
+			tag = map->fileid_tag;
+			break;
+		}
+	}
+
+	PTHREAD_RWLOCK_unlock(&fs_lock);
+
+	if (tag == 0) {
+		LogCritLimited(
+			COMPONENT_FSAL,
+			"macOS_quirk_hide_fs_boundaries: export %d has no fileid tag for file system %s",
+			export->export_id, fs->path);
+		return false;
+	}
+
+	if (*fileid >= (1ULL << FILEID_TAG_SHIFT)) {
+		LogCritLimited(
+			COMPONENT_FSAL,
+			"macOS_quirk_hide_fs_boundaries: fileid 0x%" PRIx64
+			" on file system %s is too large to tag",
+			*fileid, fs->path);
+		return false;
+	}
+
+	*fileid |= (uint64_t)tag << FILEID_TAG_SHIFT;
+
+	return true;
+}
+#endif /* USE_MACOS_QUIRKS */
+
 int claim_posix_filesystems(const char *path, struct fsal_module *fsal,
 			    struct fsal_export *exp,
 			    claim_filesystem_cb claimfs,
@@ -2069,6 +2335,9 @@ int claim_posix_filesystems(const char *path, struct fsal_module *fsal,
 		LogInfo(COMPONENT_FSAL, "Root fs for export %s is %s", path,
 			root->path);
 		*root_fs = root;
+#ifdef USE_MACOS_QUIRKS
+		assign_fileid_tags(exp, path);
+#endif
 	}
 
 out:

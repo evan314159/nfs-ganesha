@@ -42,6 +42,9 @@
 #include "nfs4_acls.h"
 #include "idmapper.h"
 #include "export_mgr.h"
+#ifdef USE_MACOS_QUIRKS
+#include "FSAL/fsal_localfs.h"
+#endif
 
 /* Define mapping of NFS4 who name and type. */
 static struct {
@@ -1152,6 +1155,11 @@ static fattr_xdr_result decode_filehandle(XDR *xdr, struct xdr_attrs_args *args)
 
 static fattr_xdr_result encode_fileid(XDR *xdr, struct xdr_attrs_args *args)
 {
+#ifdef USE_MACOS_QUIRKS
+	/* See nfs4_macos_hide_fs_boundaries() */
+	if (args->fileid_unmappable)
+		return FATTR_XDR_FAILED;
+#endif
 	if (!inline_xdr_u_int64_t(xdr, &args->fileid))
 		return FATTR_XDR_FAILED;
 	return FATTR_XDR_SUCCESS;
@@ -1450,6 +1458,16 @@ static fattr_xdr_result encode_homogeneous(XDR *xdr,
 		export = op_ctx->fsal_export;
 		homogeneous =
 			export->exp_ops.fs_supports(export, fso_homogenous);
+#ifdef USE_MACOS_QUIRKS
+		/* With macOS_quirk_hide_fs_boundaries, one fsid covers file
+		 * systems whose per file system attributes can differ.
+		 *
+		 * @todo Remove once macOS is fixed.
+		 */
+		if (macos_quirk_applies(op_ctx->export_perms.macos_quirks
+						.hide_fs_boundaries))
+			homogeneous = FALSE;
+#endif
 	}
 	if (!inline_xdr_bool(xdr, &homogeneous))
 		return FATTR_XDR_FAILED;
@@ -2201,6 +2219,11 @@ static fattr_xdr_result decode_modifytimeset(XDR *xdr,
 static fattr_xdr_result encode_mounted_on_fileid(XDR *xdr,
 						 struct xdr_attrs_args *args)
 {
+#ifdef USE_MACOS_QUIRKS
+	/* See nfs4_macos_hide_fs_boundaries() */
+	if (args->fileid_unmappable)
+		return FATTR_XDR_FAILED;
+#endif
 	if (!inline_xdr_u_int64_t(xdr, &args->mounted_on_fileid))
 		return FATTR_XDR_FAILED;
 	return FATTR_XDR_SUCCESS;
@@ -3822,6 +3845,87 @@ void get_mounted_on_fileid(compound_data_t *data,
 	PTHREAD_RWLOCK_unlock(&op_ctx->ctx_export->exp_lock);
 }
 
+#ifdef USE_MACOS_QUIRKS
+/* FSAL_VFS gives named attributes fileids with the top bit set, hashes that
+ * are already unique across file systems (see FSAL_VFS/namedattr.c).
+ */
+#define SYNTHETIC_FILEID_BIT (1ULL << 63)
+
+/**
+ * @brief Hide the file system boundaries inside an export from macOS
+ *
+ * Work around a macOS client bug: macOS mirror-mounts every file system
+ * boundary (change of fsid) it sees inside an export, and then the kernel
+ * panics. So report the fsid of the export root for every object in the
+ * export.
+ *
+ * Fileids must then be unique across the export, but file systems reuse inode
+ * numbers (every ZFS dataset root is object 34). The file system holding the
+ * export root keeps its fileids, and the fileids of objects on another file
+ * system get its 15-bit tag in bits 48-62 (see fsal_fs_tag_fileid()). An
+ * inode number too large for that would collide, so it fails.
+ *
+ * With no boundaries, mounted_on_fileid is the fileid, except for the export
+ * root.
+ *
+ * This is done here and not in the FSAL or MDCACHE because the quirk is per
+ * client, and MDCACHE caches one fileid for every client.
+ *
+ * @todo Remove once macOS is fixed.
+ *
+ * @param[in,out] args  Attributes to encode, with fileid, fsid and
+ *                      mounted_on_fileid of obj
+ * @param[in]     obj   The object
+ *
+ * @return false if obj has no unique fileid, in which case encoding its fileid
+ *         or mounted_on_fileid fails.
+ */
+bool nfs4_macos_hide_fs_boundaries(struct xdr_attrs_args *args,
+				   struct fsal_obj_handle *obj)
+{
+	struct gsh_export *export = op_ctx->ctx_export;
+	struct fsal_obj_handle *root_obj;
+	struct fsal_filesystem *root_fs = NULL;
+	bool is_root;
+
+	if (!macos_quirk_applies(
+		    op_ctx->export_perms.macos_quirks.hide_fs_boundaries))
+		return true;
+
+	/* Without a local file system (PSEUDO, PROXY...) there is no tag to
+	 * keep fileids unique, so leave everything as it is.
+	 */
+	if (export == NULL || obj->fs == NULL)
+		return true;
+
+	PTHREAD_RWLOCK_rdlock(&export->exp_lock);
+
+	root_obj = export->exp_root_obj;
+	is_root = obj == root_obj;
+
+	if (root_obj != NULL) {
+		root_fs = root_obj->fs;
+		args->fsid = root_obj->fsid;
+	}
+
+	PTHREAD_RWLOCK_unlock(&export->exp_lock);
+
+	if (root_obj == NULL)
+		return true;
+
+	if (obj->fs != root_fs && (args->fileid & SYNTHETIC_FILEID_BIT) == 0 &&
+	    !fsal_fs_tag_fileid(export, obj->fs, &args->fileid)) {
+		args->fileid_unmappable = true;
+		return false;
+	}
+
+	if (!is_root)
+		args->mounted_on_fileid = args->fileid;
+
+	return true;
+}
+#endif /* USE_MACOS_QUIRKS */
+
 /**
  * @brief Fill NFSv4 Fattr from a file
  *
@@ -3953,6 +4057,10 @@ nfsstat4 file_To_Fattr(compound_data_t *data, attrmask_t request_mask,
 
 	if (attribute_is_set(Bitmap, FATTR4_MOUNTED_ON_FILEID))
 		get_mounted_on_fileid(data, attr, &args.mounted_on_fileid);
+
+#ifdef USE_MACOS_QUIRKS
+	(void)nfs4_macos_hide_fs_boundaries(&args, data->current_obj);
+#endif
 
 	/* Restore originally requested mask */
 	attr->request_mask = request_mask;

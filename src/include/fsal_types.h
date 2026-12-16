@@ -106,6 +106,7 @@ struct macos_quirks {
 	/* @todo Remove once macOS is fixed. */
 	bool named_attr_deleg; /*< Recall the client's delegation when it
 				   creates a file's first named attribute */
+	bool hide_fs_boundaries; /*< One fsid for the whole export */
 };
 #endif /* USE_MACOS_QUIRKS */
 

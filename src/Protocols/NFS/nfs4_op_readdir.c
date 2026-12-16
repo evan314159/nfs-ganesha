@@ -328,6 +328,17 @@ not_junction:
 	args.fileid = obj->fileid;
 	args.fsid = obj->fsid;
 
+#ifdef USE_MACOS_QUIRKS
+	/* As in GETATTR, which also replaces the mounted_on_fileid the FSAL
+	 * gives for a mount point. If the entry has no unique fileid, report
+	 * an error for it rather than fail to encode it, which READDIR takes
+	 * for a full buffer.
+	 */
+	if (!nfs4_macos_hide_fs_boundaries(&args, obj) &&
+	    args.rdattr_error == NFS4_OK)
+		args.rdattr_error = NFS4ERR_IO;
+#endif
+
 	/* Now process the entry */
 	memset(val_fh, 0, NFS4_FHSIZE);
 

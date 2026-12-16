@@ -43,6 +43,15 @@ static inline void dbus_cache_init(void)
 
 struct fsal_filesystem;
 
+#ifdef USE_MACOS_QUIRKS
+static inline bool fsal_fs_tag_fileid(struct gsh_export *export,
+				      struct fsal_filesystem *fs,
+				      uint64_t *fileid)
+{
+	return false;
+}
+#endif
+
 #else
 
 /**
@@ -126,6 +135,16 @@ struct fsal_filesystem_export_map {
 	struct glist_head on_exports;
 	struct glist_head on_filesystems;
 	enum claim_type claim_type;
+#ifdef USE_MACOS_QUIRKS
+	/** Bits 48-62 of the fileids of this file system in this export, for
+	 *  macOS_quirk_hide_fs_boundaries. 0 for the file system holding the
+	 *  export root, and until assigned. Kept per map because one file
+	 *  system can be under two exports at different paths.
+	 *
+	 *  @todo Remove once macOS is fixed.
+	 */
+	uint16_t fileid_tag;
+#endif
 };
 
 int open_dir_by_path_walk(int first_fd, const char *path, struct stat *stat);
@@ -190,6 +209,11 @@ int resolve_posix_filesystem(const char *path, struct fsal_module *fsal,
 			     struct fsal_filesystem **root_fs);
 
 void release_posix_file_systems(void);
+
+#ifdef USE_MACOS_QUIRKS
+bool fsal_fs_tag_fileid(struct gsh_export *export, struct fsal_filesystem *fs,
+			uint64_t *fileid);
+#endif
 
 enum release_claims {
 	UNCLAIM_WARN,

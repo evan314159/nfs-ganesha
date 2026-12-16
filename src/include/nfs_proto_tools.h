@@ -90,6 +90,12 @@ struct xdr_attrs_args {
 	compound_data_t *data;
 	bool statfscalled;
 	fsal_dynamicfsinfo_t dynamicinfo;
+#ifdef USE_MACOS_QUIRKS
+	/** nfs4_macos_hide_fs_boundaries() could not give a unique fileid,
+	 *  so encoding fileid and mounted_on_fileid fails.
+	 */
+	bool fileid_unmappable;
+#endif
 };
 
 typedef struct fattr4_dent {
@@ -379,6 +385,10 @@ nfsstat4 check_resp_room(compound_data_t *data, uint32_t op_resp_size);
 void get_mounted_on_fileid(compound_data_t *data,
 			   const struct fsal_attrlist *attrs,
 			   uint64_t *mounted_on_fileid);
+#ifdef USE_MACOS_QUIRKS
+bool nfs4_macos_hide_fs_boundaries(struct xdr_attrs_args *args,
+				   struct fsal_obj_handle *obj);
+#endif
 object_file_type_t nfs4_object_type(struct fsal_obj_handle *obj);
 
 #ifdef USE_NFSACL3

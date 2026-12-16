@@ -512,6 +512,20 @@ bool _ratelimit(struct ratelimit_state *rs, int *missed);
 		}                                                              \
 	})
 
+#define LogCritLimited(comp, fmt, ...)                                         \
+	({                                                                     \
+		int missed;                                                    \
+									       \
+		static DEFINE_RATELIMIT_STATE(_rs, DEFAULT_RATELIMIT_INTERVAL, \
+					      DEFAULT_RATELIMIT_BURST);        \
+		if (_ratelimit(&(_rs), &missed)) {                             \
+			if (missed)                                            \
+				LogCrit(comp, "message missed %d times",       \
+					missed);                               \
+			LogCrit(comp, fmt, ##__VA_ARGS__);                     \
+		}                                                              \
+	})
+
 #ifdef __cplusplus
 }
 #endif /* extern "C" */
