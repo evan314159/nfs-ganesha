@@ -275,6 +275,7 @@
   report_config_errors;
   resume_op_context;
   claim_posix_filesystems;
+  claim_posix_child_filesystem;
   resolve_posix_filesystem;
   populate_posix_file_systems;
   ReturnLevelAscii;

@@ -383,15 +383,18 @@ again:
 			"Lookup of %s crosses filesystem boundary to unclaimed file system %s - attempt to claim it",
 			path, fs->path);
 
-		retval = claim_posix_filesystems(
-			CTX_FULLPATH(op_ctx), parent_hdl->obj_handle.fsal,
-			op_ctx->fsal_export, vfs_claim_filesystem,
-			vfs_unclaim_filesystem, &op_ctx->fsal_export->root_fs,
-			stat);
+		/* Take a child claim under the file system we crossed from.
+		 * claim_posix_filesystems() would make it the root file system
+		 * of the export instead.
+		 */
+		retval = claim_posix_child_filesystem(
+			parent_hdl->obj_handle.fs, fs,
+			parent_hdl->obj_handle.fsal, op_ctx->fsal_export,
+			vfs_claim_filesystem, vfs_unclaim_filesystem);
 
 		if (retval != 0) {
 			LogFullDebug(COMPONENT_FSAL,
-				     "claim_posix_filesystems failed");
+				     "claim_posix_child_filesystem failed");
 			status = posix2fsal_status(EXDEV);
 			goto out;
 		}

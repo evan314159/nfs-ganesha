@@ -219,6 +219,12 @@ int claim_posix_filesystems(const char *path, struct fsal_module *fsal,
 			    unclaim_filesystem_cb unclaim,
 			    struct fsal_filesystem **root_fs,
 			    struct stat *statbuf);
+int claim_posix_child_filesystem(struct fsal_filesystem *parent_fs,
+				 struct fsal_filesystem *fs,
+				 struct fsal_module *fsal,
+				 struct fsal_export *exp,
+				 claim_filesystem_cb claimfs,
+				 unclaim_filesystem_cb unclaim);
 
 bool is_filesystem_exported(struct fsal_filesystem *fs,
 			    struct fsal_export *exp);

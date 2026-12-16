@@ -1547,6 +1547,139 @@ bool is_filesystem_exported(struct fsal_filesystem *fs, struct fsal_export *exp)
 	return false;
 }
 
+/**
+ * @brief Check if an export may take a child claim on a file system
+ *
+ * Used when an export claims the file systems mounted under one of its file
+ * systems, either when the export is created or when a lookup crosses into
+ * a file system mounted later.
+ *
+ * @note Must hold fs_lock
+ *
+ * @param[in] child_fs    The file system that may be claimed
+ * @param[in] fsal        The FSAL of the export
+ * @param[in] claim_type  The claim type of the export on the parent file system
+ * @param[in] path        The export path for a root or subtree claim on the
+ *                        parent file system, NULL for a child claim
+ * @param[in] pathlen     The length of path, 0 if path is NULL
+ *
+ * @return true if the export may take a child claim on child_fs.
+ */
+static bool may_claim_child_fs(struct fsal_filesystem *child_fs,
+			       struct fsal_module *fsal,
+			       enum claim_type claim_type, const char *path,
+			       int pathlen)
+{
+	struct glist_head *export_glist;
+
+	/* For subtree claims, only consider children that are
+	 * children of the provided directory. This handles the
+	 * case of an export of something other than the root
+	 * of a file system.
+	 */
+	if (claim_type == CLAIM_SUBTREE &&
+	    !is_filesystem_child(child_fs, path, pathlen))
+		return false;
+
+	/* Test if the root of this fs is exported, if so, skip it. It
+	 * doesn't matter if the claim is for our FSAL or not.
+	 */
+	if (child_fs->claims[CLAIM_ROOT])
+		return false;
+
+	/* Test if there are subtree claims from a different FSAL */
+	if (child_fs->claims[CLAIM_SUBTREE] && child_fs->fsal != fsal) {
+		LogWarn(COMPONENT_FSAL,
+			"FSAL %s export path %s includes filesystem %s which has subtree exports from FSAL %s - not exporting it as a child filesystem",
+			fsal->name, path, child_fs->path, child_fs->fsal->name);
+		return false;
+	}
+
+	/* Now we need to check if there is a claim deeper into this
+	 * filesystem that has a child claim on the child filesystem.
+	 * If so, the filesystem isn't a candidate.
+	 */
+	if (child_fs->claims[CLAIM_CHILD] != 0) {
+		bool skip = false;
+
+		/* Examine the child claims of the child filesystem to
+		 * determinate if they are held by an export that has
+		 * the same path as ours (in which case we can also
+		 * make child claims) or not (in which case we know
+		 * that export is a subtree of this export and thus
+		 * that export gets the child claims).
+		 */
+		glist_for_each(export_glist, &child_fs->exports) {
+			struct fsal_filesystem_export_map *other_map;
+			struct gsh_refstr *map_fullpath;
+			size_t map_pathlen;
+
+			other_map =
+				glist_entry(export_glist,
+					    struct fsal_filesystem_export_map,
+					    on_exports);
+
+			if (other_map->claim_type == CLAIM_SUBTREE) {
+				/* A subtree claim doesn't block us
+				 * from taking a child claim.
+				 */
+				continue;
+			}
+
+			/* We already skipped the child filesystem if it
+			 * had any root claims on it, so we better not
+			 * find any in the map now... And therefore
+			 * the claim we are now looking at MUST be a
+			 * child claim.
+			 */
+			assert(other_map->claim_type == CLAIM_CHILD);
+
+			map_fullpath = gsh_refstr_get(rcu_dereference(
+				other_map->exp->owning_export->fullpath));
+
+			map_pathlen = strlen(map_fullpath->gr_val);
+
+			/* Check if the child claim is from an export
+			 * with a matching path or not. If from a path
+			 * that doesn't match, it MUST be a subtree of
+			 * this export's path and therefore we can not
+			 * take child claims. Otherwise since it matches
+			 * child claims will be ok.
+			 */
+			if (map_pathlen != pathlen ||
+			    strcmp(map_fullpath->gr_val, path) != 0) {
+				/* Child claim is from an export that is
+				 * a subtree of this export so indicate
+				 * that we must skip the filesystem.
+				 */
+				skip = true;
+			}
+
+			/* And we're done with the refstr. */
+			gsh_refstr_put(map_fullpath);
+
+			/* Since we've hit a child claim and all child
+			 * claims must be from exports with the same
+			 * path, we know if the path was the same as
+			 * ours (in which case we can take a claim) or
+			 * not.
+			 */
+			break;
+		} /* end of glist_for_each */
+
+		if (skip) {
+			/* There is one or more exports with a path
+			 * that is a subtree of our path that have
+			 * child claims on the filesystem under
+			 * consideration, so we can't claim it.
+			 */
+			return false;
+		}
+	}
+
+	return true;
+}
+
 static int process_claim(const char *path, int pathlen,
 			 struct fsal_filesystem_export_map *parent_map,
 			 struct fsal_filesystem *this, struct fsal_module *fsal,
@@ -1834,112 +1967,9 @@ static int process_claim(const char *path, int pathlen,
 		assert(!HAS_NON_CHILD_CLAIMS(child_fs) ||
 		       child_fs->fsal == fsal);
 
-		/* For subtree claims, only consider children that are
-		 * children of the provided directory. This handles the
-		 * case of an export of something other than the root
-		 * of a file system.
-		 */
-		if (claim_type == CLAIM_SUBTREE &&
-		    !is_filesystem_child(child_fs, path, pathlen))
+		if (!may_claim_child_fs(child_fs, fsal, claim_type, path,
+					pathlen))
 			continue;
-
-		/* Test if the root of this fs is exported, if so, skip it. It
-		 * doesn't matter if the claim is for our FSAL or not.
-		 */
-		if (child_fs->claims[CLAIM_ROOT])
-			continue;
-
-		/* Test if there are subtree claims from a different FSAL */
-		if (child_fs->claims[CLAIM_SUBTREE] && child_fs->fsal != fsal) {
-			LogWarn(COMPONENT_FSAL,
-				"FSAL %s export path %s includes filesystem %s which has subtree exports from FSAL %s - not exporting it as a child filesystem",
-				fsal->name, path, child_fs->path,
-				child_fs->fsal->name);
-			continue;
-		}
-
-		/* Now we need to check if there is a claim deeper into this
-		 * filesystem that has a child claim on the child filesystem.
-		 * If so, the filesystem isn't a candidate.
-		 */
-		if (child_fs->claims[CLAIM_CHILD] != 0) {
-			bool skip = false;
-
-			/* Examine the child claims of the child filesystem to
-			 * determinate if they are held by an export that has
-			 * the same path as ours (in which case we can also
-			 * make child claims) or not (in which case we know
-			 * that export is a subtree of this export and thus
-			 * that export gets the child claims).
-			 */
-			glist_for_each(export_glist, &child_fs->exports) {
-				struct fsal_filesystem_export_map *other_map;
-				struct gsh_refstr *map_fullpath;
-				size_t map_pathlen;
-
-				other_map = glist_entry(
-					export_glist,
-					struct fsal_filesystem_export_map,
-					on_exports);
-
-				if (other_map->claim_type == CLAIM_SUBTREE) {
-					/* A subtree claim doesn't block us
-					 * from taking a child claim.
-					 */
-					continue;
-				}
-
-				/* We already skipped the child filesystem if it
-				 * had any root claims on it, so we better not
-				 * find any in the map now... And therefore
-				 * the claim we are now looking at MUST be a
-				 * child claim.
-				 */
-				assert(other_map->claim_type == CLAIM_CHILD);
-
-				map_fullpath = gsh_refstr_get(rcu_dereference(
-					other_map->exp->owning_export
-						->fullpath));
-
-				map_pathlen = strlen(map_fullpath->gr_val);
-
-				/* Check if the child claim is from an export
-				 * with a matching path or not. If from a path
-				 * that doesn't match, it MUST be a subtree of
-				 * this export's path and therefore we can not
-				 * take child claims. Otherwise since it matches
-				 * child claims will be ok.
-				 */
-				if (map_pathlen != pathlen ||
-				    strcmp(map_fullpath->gr_val, path) != 0) {
-					/* Child claim is from an export that is
-					 * a subtree of this export so indicate
-					 * that we must skip the filesystem.
-					 */
-					skip = true;
-				}
-
-				/* And we're done with the refstr. */
-				gsh_refstr_put(map_fullpath);
-
-				/* Since we've hit a child claim and all child
-				 * claims must be from exports with the same
-				 * path, we know if the path was the same as
-				 * ours (in which case we can take a claim) or
-				 * not.
-				 */
-				break;
-			} /* end of glist_for_each */
-
-			if (skip) {
-				/* There is one or more exports with a path
-				 * that is a subtree of our path that have
-				 * child claims on the filesystem under
-				 * consideration, so we can't claim it.
-				 */
-				continue;
-			}
-		} /* end of if (child_fs->claims[CLAIM_CHILD] != 0) */
 
 		/* Try to claim this child, we don't care about the return
 		 * it might be a child filesystem this FSAL can't export or
@@ -2043,6 +2073,144 @@ int claim_posix_filesystems(const char *path, struct fsal_module *fsal,
 
 out:
 
+	PTHREAD_RWLOCK_unlock(&fs_lock);
+	return retval;
+}
+
+/**
+ * @brief Claim a file system mounted under an export after it was created
+ *
+ * When a lookup crosses into a file system that was mounted after the export
+ * was created, the export takes a child claim on it under its claim on the
+ * file system the lookup crossed from, just as it would have when it was
+ * created. Unlike claim_posix_filesystems(), the root file system of the
+ * export is not changed.
+ *
+ * @param[in] parent_fs  The file system the new file system is mounted on
+ * @param[in] fs         The new file system
+ * @param[in] fsal       The FSAL of the export
+ * @param[in] exp        The FSAL export
+ * @param[in] claimfs    The FSAL's claim callback
+ * @param[in] unclaim    The FSAL's unclaim callback
+ *
+ * @return 0 if exp has claimed fs, an errno otherwise.
+ */
+int claim_posix_child_filesystem(struct fsal_filesystem *parent_fs,
+				 struct fsal_filesystem *fs,
+				 struct fsal_module *fsal,
+				 struct fsal_export *exp,
+				 claim_filesystem_cb claimfs,
+				 unclaim_filesystem_cb unclaim)
+{
+	struct fsal_filesystem_export_map *map, *parent_map = NULL;
+	struct glist_head *glist;
+	struct gsh_refstr *fullpath;
+	const char *path = NULL;
+	int pathlen = 0;
+	int retval = 0;
+
+	PTHREAD_RWLOCK_wrlock(&fs_lock);
+
+	fullpath =
+		gsh_refstr_get(rcu_dereference(exp->owning_export->fullpath));
+
+	/* Another lookup may have claimed fs since the caller checked. A
+	 * second claim would add a second map of fs for this export.
+	 */
+	glist_for_each(glist, &fs->exports) {
+		map = glist_entry(glist, struct fsal_filesystem_export_map,
+				  on_exports);
+
+		if (map->exp == exp)
+			goto out;
+	}
+
+	glist_for_each(glist, &exp->filesystems) {
+		map = glist_entry(glist, struct fsal_filesystem_export_map,
+				  on_filesystems);
+
+		if (map->fs == parent_fs) {
+			parent_map = map;
+			break;
+		}
+	}
+
+	if (parent_map == NULL) {
+		LogInfo(COMPONENT_FSAL,
+			"Export %s has no claim on file system %s, so it can't claim file system %s mounted on it",
+			fullpath->gr_val, parent_fs->path, fs->path);
+		retval = ENOENT;
+		goto out;
+	}
+
+	if (fs->parent != parent_fs) {
+		/* The parent is found by mount path, so this may not hold for
+		 * a file system that is mounted on a path that is not its
+		 * mount path (e.g. through a bind mount). The claim belongs
+		 * under the file system the lookup crossed from anyway.
+		 */
+		LogDebug(COMPONENT_FSAL,
+			 "File system %s has parent %s but is claimed under %s",
+			 fs->path,
+			 fs->parent != NULL ? fs->parent->path : "(none)",
+			 parent_fs->path);
+	}
+
+	/* Apply the same checks as when the export claimed the children of
+	 * parent_fs when it was created, passing the same path: the export path
+	 * for a root or subtree claim, NULL for a child claim.
+	 */
+	if (parent_map->claim_type != CLAIM_CHILD) {
+		path = fullpath->gr_val;
+		pathlen = strlen(path);
+	}
+
+	if (!may_claim_child_fs(fs, fsal, parent_map->claim_type, path,
+				pathlen)) {
+		LogInfo(COMPONENT_FSAL,
+			"Export %s may not claim file system %s",
+			fullpath->gr_val, fs->path);
+		retval = EINVAL;
+		goto out;
+	}
+
+	retval = process_claim(NULL, 0, parent_map, fs, fsal, exp, claimfs,
+			       unclaim);
+
+	if (retval != 0)
+		goto out;
+
+	/* process_claim() returns 0 if the FSAL can't claim a child file
+	 * system (ENXIO from claimfs), so check that it was claimed.
+	 */
+	retval = ENXIO;
+
+	glist_for_each(glist, &fs->exports) {
+		map = glist_entry(glist, struct fsal_filesystem_export_map,
+				  on_exports);
+
+		if (map->exp == exp) {
+			retval = 0;
+			break;
+		}
+	}
+
+	if (retval != 0)
+		goto out;
+
+	LogInfo(COMPONENT_FSAL, "Export %s claimed file system %s under %s",
+		fullpath->gr_val, fs->path, parent_fs->path);
+
+#ifdef USE_MACOS_QUIRKS
+	/* Give fs (and any file systems mounted under it that were claimed
+	 * with it) a fileid tag. Tags already given are kept.
+	 */
+	assign_fileid_tags(exp, fullpath->gr_val);
+#endif
+
+out:
+
+	gsh_refstr_put(fullpath);
 	PTHREAD_RWLOCK_unlock(&fs_lock);
 	return retval;
 }
