@@ -343,7 +343,11 @@ again:
 			".%" PRIu64 " - reloading filesystems to find it",
 			path, dev.major, dev.minor);
 
-		retval = populate_posix_file_systems(path, NULL);
+		/* Rescan the mounts under the export. path is only the name
+		 * being looked up, which is never a mount path.
+		 */
+		retval =
+			populate_posix_file_systems(CTX_FULLPATH(op_ctx), NULL);
 
 		if (retval != 0) {
 			LogCrit(COMPONENT_FSAL,
