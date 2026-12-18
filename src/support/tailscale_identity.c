@@ -565,6 +565,8 @@ static bool ts_is_tailnet_addr(const struct sockaddr *sa);
 
 int tailscale_init(void)
 {
+	const sockaddr_t *bind_addr = &nfs_param.core_param.bind_addr;
+	char where[INET6_ADDRSTRLEN];
 	struct sockaddr_un sun;
 	struct fridgethr_params frp;
 	int rc;
@@ -618,10 +620,22 @@ int tailscale_init(void)
 		return -1;
 	}
 
+	if (nfs_param.core_param.interface_name != NULL)
+		snprintf(where, sizeof(where), "%s",
+			 nfs_param.core_param.interface_name);
+	else if (bind_addr->ss_family == AF_INET)
+		inet_ntop(AF_INET,
+			  &((const struct sockaddr_in *)bind_addr)->sin_addr,
+			  where, sizeof(where));
+	else
+		inet_ntop(AF_INET6,
+			  &((const struct sockaddr_in6 *)bind_addr)->sin6_addr,
+			  where, sizeof(where));
+
 	LogEvent(
 		COMPONENT_INIT,
 		"Tailscale identity on: only tailnet peers on %s are served, identified by tailscaled at %s",
-		nfs_param.core_param.interface_name, tailscale_param.socket);
+		where, tailscale_param.socket);
 	return 0;
 }
 
