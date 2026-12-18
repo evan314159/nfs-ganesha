@@ -523,11 +523,22 @@ authenticator.
 
 With Tailscale identity on, Ganesha serves only the tailnet. Interface_Name in
 NFS_CORE_PARAM must be set to the tailscale interface (usually tailscale0), or
-Ganesha does not start: that binds its TCP listeners to the interface, so a
-connection's address is that of the node at the other end, which WireGuard
-vouches for. Before identifying its first peer, Ganesha checks that the
-interface carries one of the addresses tailscaled gives this node, and refuses
-every call until it does. Every call from anything but a tailnet peer is
+Bind_Addr to this node's tailnet address, or Ganesha does not start. Either
+way a connection's address is that of the node at the other end, which
+WireGuard vouches for. Interface_Name binds the TCP listeners to the interface.
+Before identifying its first peer, Ganesha checks that the interface carries
+one of the addresses tailscaled gives this node, and refuses every call until
+it does.
+
+Interface_Name binds to the interface's index, so when tailscaled recreates
+the interface (for example when its container restarts), the listeners stay on
+the old one and Ganesha must be restarted. Bind_Addr avoids that: the address
+stays the same, so the listeners and open connections keep working. Ganesha
+checks that Bind_Addr is one of the addresses tailscaled gives this node, and
+refuses every call if it is not. Unlike Interface_Name, Bind_Addr does not stop
+a host on another network this host is on from sending to the address, but a
+reply to a forged tailnet source address goes out over the tailnet, so such a
+host cannot complete a TCP connection. Every call from anything but a tailnet peer is
 refused with AUTH_TOOWEAK, whatever its credentials, and so are calls over UDP,
 whose sender cannot be checked, and to programs other than NFS (MOUNT, NLM and
 RQUOTA, so NFSv3 cannot be used). Connections through HAProxy are closed, since

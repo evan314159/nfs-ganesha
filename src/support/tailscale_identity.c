@@ -561,6 +561,8 @@ void tailscale_start(void)
 					     NS_PER_SEC);
 }
 
+static bool ts_is_tailnet_addr(const struct sockaddr *sa);
+
 int tailscale_init(void)
 {
 	struct sockaddr_un sun;
@@ -570,12 +572,16 @@ int tailscale_init(void)
 	if (!tailscale_param.enable)
 		return 0;
 
-	/* Only connections that come in on the tailscale interface can be
-	 * trusted to be from the node whose address they have.
+	/* Only connections that come in on the tailscale interface, or to this
+	 * node's tailnet address, can be trusted to be from the node whose
+	 * address they have. ts_check_listener() checks that the address is
+	 * this node's.
 	 */
-	if (nfs_param.core_param.interface_name == NULL) {
+	if (nfs_param.core_param.interface_name == NULL &&
+	    !ts_is_tailnet_addr(
+		    (const struct sockaddr *)&nfs_param.core_param.bind_addr)) {
 		LogCrit(COMPONENT_INIT,
-			"TAILSCALE needs NFS_CORE_PARAM Interface_Name set to the tailscale interface (usually tailscale0), so that Ganesha is reached only over the tailnet");
+			"TAILSCALE needs NFS_CORE_PARAM Interface_Name set to the tailscale interface (usually tailscale0), or Bind_Addr set to this node's tailnet address, so that Ganesha is reached only over the tailnet");
 		return -1;
 	}
 
@@ -979,10 +985,9 @@ static bool ts_list_has_ip(json_t *list, const struct in6_addr *ip)
 	return false;
 }
 
-/** Set once Interface_Name has been seen to carry this node's tailnet
- *  address. */
-static bool ts_iface_ok;
-static pthread_mutex_t ts_iface_mtx = PTHREAD_MUTEX_INITIALIZER;
+/** Set once the listeners are seen to be reachable only over the tailnet. */
+static bool ts_listener_ok;
+static pthread_mutex_t ts_listener_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 enum ts_check {
 	TS_CHECK_OK,
@@ -991,20 +996,30 @@ enum ts_check {
 };
 
 /**
- * @brief Check that the interface Ganesha's listeners are bound to is
- *        tailscaled's.
+ * @brief Check that Ganesha's listeners are reached only over the tailnet.
  *
  * Interface_Name binds the TCP listeners to one interface, so a connection
  * can only come in on it; this makes sure that interface is the tailscale
  * one, by finding one of the addresses tailscaled says are this node's on it.
  * Otherwise any host on the network the listeners are bound to could connect
  * from an address in the tailnet's ranges and be taken for the node that has
- * it. Once seen to be right, it is not checked again.
+ * it.
+ *
+ * Without Interface_Name the listeners are bound to Bind_Addr, which must be
+ * one of this node's addresses. Unlike the interface's index, the address
+ * stays the same when tailscaled recreates the interface, so the listeners
+ * keep working. The kernel accepts a connection to the address on any
+ * interface, so a host on another network this host is on can still send to
+ * it; but a reply to a forged tailnet source address goes out over the
+ * tailnet, so such a host cannot complete a TCP connection.
+ *
+ * Once seen to be right, it is not checked again.
  */
-static enum ts_check ts_check_interface(void)
+static enum ts_check ts_check_listener(void)
 {
 	const char *ifname = nfs_param.core_param.interface_name;
 	struct ifaddrs *ifas, *ifa;
+	struct in6_addr ip;
 	char *reply = NULL;
 	const char *body;
 	json_error_t jerr;
@@ -1012,9 +1027,9 @@ static enum ts_check ts_check_interface(void)
 	enum ts_check rc = TS_CHECK_REFUSE;
 	int status, err;
 
-	PTHREAD_MUTEX_lock(&ts_iface_mtx);
-	if (ts_iface_ok) {
-		PTHREAD_MUTEX_unlock(&ts_iface_mtx);
+	PTHREAD_MUTEX_lock(&ts_listener_mtx);
+	if (ts_listener_ok) {
+		PTHREAD_MUTEX_unlock(&ts_listener_mtx);
 		return TS_CHECK_OK;
 	}
 
@@ -1026,7 +1041,7 @@ static enum ts_check ts_check_interface(void)
 			tailscale_param.socket,
 			err != 0 ? strerror(err) : "HTTP error");
 		gsh_free(reply, MEM_COMP_TRANSIENT);
-		PTHREAD_MUTEX_unlock(&ts_iface_mtx);
+		PTHREAD_MUTEX_unlock(&ts_listener_mtx);
 		return TS_CHECK_ERROR;
 	}
 	root = json_loads(body, 0, &jerr);
@@ -1038,8 +1053,28 @@ static enum ts_check ts_check_interface(void)
 			"tailscaled at %s reports no addresses for this node",
 			tailscale_param.socket);
 		json_decref(root);
-		PTHREAD_MUTEX_unlock(&ts_iface_mtx);
+		PTHREAD_MUTEX_unlock(&ts_listener_mtx);
 		return TS_CHECK_ERROR;
+	}
+
+	if (ifname == NULL) {
+		if (ts_sa_ip((const struct sockaddr *)&nfs_param.core_param
+				     .bind_addr,
+			     &ip) &&
+		    ts_list_has_ip(ips, &ip))
+			rc = TS_CHECK_OK;
+		json_decref(root);
+
+		if (rc == TS_CHECK_OK) {
+			ts_listener_ok = true;
+			LogEvent(COMPONENT_DISPATCH,
+				 "Bind_Addr is this node's tailnet address");
+		} else {
+			LogCrit(COMPONENT_DISPATCH,
+				"Bind_Addr is not one of this node's tailnet addresses: refusing every call");
+		}
+		PTHREAD_MUTEX_unlock(&ts_listener_mtx);
+		return rc;
 	}
 
 	if (getifaddrs(&ifas) != 0) {
@@ -1047,12 +1082,10 @@ static enum ts_check ts_check_interface(void)
 		LogWarn(COMPONENT_DISPATCH, "getifaddrs failed: %s",
 			strerror(err));
 		json_decref(root);
-		PTHREAD_MUTEX_unlock(&ts_iface_mtx);
+		PTHREAD_MUTEX_unlock(&ts_listener_mtx);
 		return TS_CHECK_ERROR;
 	}
 	for (ifa = ifas; ifa != NULL; ifa = ifa->ifa_next) {
-		struct in6_addr ip;
-
 		if (ifa->ifa_addr == NULL ||
 		    strcmp(ifa->ifa_name, ifname) != 0 ||
 		    !ts_sa_ip(ifa->ifa_addr, &ip))
@@ -1066,7 +1099,7 @@ static enum ts_check ts_check_interface(void)
 	json_decref(root);
 
 	if (rc == TS_CHECK_OK) {
-		ts_iface_ok = true;
+		ts_listener_ok = true;
 		LogEvent(COMPONENT_DISPATCH,
 			 "Interface_Name %s carries this node's tailnet address",
 			 ifname);
@@ -1075,7 +1108,7 @@ static enum ts_check ts_check_interface(void)
 			"Interface_Name %s does not carry any of this node's tailnet addresses: refusing every call until it does",
 			ifname);
 	}
-	PTHREAD_MUTEX_unlock(&ts_iface_mtx);
+	PTHREAD_MUTEX_unlock(&ts_listener_mtx);
 	return rc;
 }
 
@@ -1257,7 +1290,7 @@ static void ts_identify_job(struct fridgethr_context *ctx)
 			 peer->addr);
 		state = TS_PEER_REFUSED;
 	} else {
-		switch (ts_check_interface()) {
+		switch (ts_check_listener()) {
 		case TS_CHECK_REFUSE:
 			state = TS_PEER_REFUSED;
 			break;
